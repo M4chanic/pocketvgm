@@ -1573,7 +1573,7 @@ fn load_songlengths(md5h: &[u8; 32], dir: &str) -> alloc::vec::Vec<u32> {
         return out;
     }
     files::mark_dirty();
-    let size = File::size(files::slot());
+    let size = files::take_open_size().unwrap_or_else(|| File::size(files::slot()));
     if size == 0 || size == 0xFFFF_FFFF {
         return out;
     }
@@ -2089,8 +2089,8 @@ fn main() -> ! {
         }
     }
 
-    let size = File::size(files::slot());
-
+    let size = files::last_update_size(files::slot())
+        .unwrap_or_else(|| File::size(files::slot()));
     // Плейлист: выбранный .m3u; иначе playlist.m3u рядом с файлом;
     // иначе одиночный трек
     let own_path = files::slot_path();
@@ -2104,6 +2104,11 @@ fn main() -> ! {
     let mut found: Option<String> = None;
 
     let is_m3u = files::has_ext(&own_path, ".m3u");
+    let mut m3u_head = [0u8; 16];
+    let m3u_head_valid = is_m3u && staged.len() >= m3u_head.len();
+    if m3u_head_valid {
+        m3u_head.copy_from_slice(&staged[..16]);
+    }
     if is_m3u {
         list = files::parse_m3u(staged, &base);
         println!("Плейлист: {} треков", list.len());
@@ -2125,7 +2130,8 @@ fn main() -> ! {
             if files::open(&cand) {
                 // Содержимое слота теперь чужое, чем бы ни кончился разбор
                 files::mark_dirty();
-                let isize = File::size(files::slot());
+                let isize = files::take_open_size()
+                    .unwrap_or_else(|| File::size(files::slot()));
                 if isize != 0 && isize != 0xFFFF_FFFF && isize <= STAGE_MAX {
                     let idata = load_slot(isize);
                     if let Some((lst, i)) = files::siblings_from_index(idata, &own_path) {
@@ -2173,7 +2179,8 @@ fn main() -> ! {
             }
             if files::open(cand) {
                 files::mark_dirty();
-                let psize = File::size(files::slot());
+                let psize = files::take_open_size()
+                    .unwrap_or_else(|| File::size(files::slot()));
                 if psize == 0 || psize > 0x40_0000 {
                     continue; // не похоже на плейлист
                 }
@@ -2258,7 +2265,15 @@ fn main() -> ! {
             push_code(&mut msg, p_own);
             error_wait4("error", &msg, files::head(&path, 56), &l3, &l4)
         } else {
-            let fsize = File::size(files::slot());
+            let fsize = files::take_open_size()
+                .or_else(|| {
+                    if path == own_path {
+                        files::last_update_size(files::slot())
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or_else(|| File::size(files::slot()));
             if fsize == 0 || fsize == 0xFFFF_FFFF {
                 error_wait("error", "empty file")
             } else if fsize > STAGE_MAX {
@@ -2266,6 +2281,7 @@ fn main() -> ! {
                 error_wait("error", "file too large (over 7M)")
             } else {
                 let data = load_slot(fsize);
+                let read_failed = data.is_empty() && fsize != 0;
                 // openfile у APF «успешен» и для НЕСУЩЕСТВУЮЩЕГО пути: код
                 // результата нулевой, а слот сохраняет прежнее содержимое.
                 // Тогда плеер брался играть сам плейлист и говорил
@@ -2276,11 +2292,12 @@ fn main() -> ! {
                 // текст, что мы уже разобрали как m3u, значит трек не
                 // открылся. Сравниваем начало — этого хватает, полное
                 // сравнение стоило бы лишнего прохода по мегабайтам.
-                let stale = is_m3u
-                    && data.len() >= 16
-                    && staged.len() >= 16
-                    && data[..16] == staged[..16];
-                if stale {
+                let stale = m3u_head_valid
+                    && data.len() >= m3u_head.len()
+                    && data[..m3u_head.len()] == m3u_head;
+                if read_failed {
+                    error_wait("error", "file read err")
+                } else if stale {
                     // Начало пути, а не хвост: хвост — это имя из m3u,
                     // оно и так известно, а спорное место — префикс,
                     // который APF ждёт в виде «/Assets/платформа/...».
@@ -2351,15 +2368,19 @@ fn ticks_ms(from: u32) -> u32 {
     chipbox_read(0x18).wrapping_sub(from) / 44
 }
 
-/// Чтение содержимого слота в staging-буфер
+/// Чтение содержимого слота в staging-буфер; при ошибке возвращает пустой
+/// срез, чтобы старое содержимое не ушло в разбор формата.
 fn load_slot(size: u32) -> &'static [u8] {
     let t0 = chipbox_read(0x18);
     // Дальше отсека не читаем ни при каких размерах: за ним буфер
     // структур и куча. Обрезанный файл поймает разбор формата, а порча
     // памяти ловится только падением через несколько секунд.
     let size = size.min(STAGE_MAX);
-    File::request_read(0, size, STAGE_BASE, files::slot());
-    File::block_op_complete();
+    if !files::read_slot_to(files::slot(), size, STAGE_BASE) {
+        println!("file read err {}", files::last_err());
+        LOAD_MS.store(ticks_ms(t0), core::sync::atomic::Ordering::Relaxed);
+        return &[];
+    }
     LOAD_MS.store(ticks_ms(t0), core::sync::atomic::Ordering::Relaxed);
     DEC_MS.store(0, core::sync::atomic::Ordering::Relaxed);
     unsafe { core::slice::from_raw_parts(STAGE_BASE as *const u8, size as usize) }
