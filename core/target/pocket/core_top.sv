@@ -689,6 +689,7 @@ module core_top (
   // единственный сигнал «какой Load нажал пользователь». Латч в clk_74a,
   // квазистатичен к моменту чтения фирмварью — 2FF-синхронизация ниже.
   reg [15:0] last_upd_id = 16'hFFFF;
+  reg [31:0] last_upd_size = 0;
   reg [7:0] upd_count = 0;
 
   always @(posedge clk_74a) begin
@@ -725,6 +726,7 @@ module core_top (
 
         if (dataslot_update_id != 0) begin
           last_upd_id <= dataslot_update_id;
+          last_upd_size <= dataslot_update_size;
           upd_count <= upd_count + 1'b1;
         end
       end
@@ -1146,11 +1148,12 @@ module core_top (
       .sdram_we_n(dram_we_n)
   );
 
-  reg [23:0] slot_upd_s1 = 24'hFF_FFFF;
-  reg [23:0] slot_upd_s2 = 24'hFF_FFFF;
+  // ID, счётчик и размер одного 008A проходят CDC одной шиной.
+  reg [55:0] slot_upd_s1 = {40'b0, 16'hFFFF};
+  reg [55:0] slot_upd_s2 = {40'b0, 16'hFFFF};
 
   always @(posedge clk_sys_57_12) begin
-    slot_upd_s1 <= {upd_count, last_upd_id};
+    slot_upd_s1 <= {last_upd_size, upd_count, last_upd_id};
     slot_upd_s2 <= slot_upd_s1;
   end
 
@@ -1166,7 +1169,8 @@ module core_top (
   chipbox chipbox (
       .clk(clk_sys_57_12),
 
-      .slot_upd_info(slot_upd_s2),
+      .slot_upd_info(slot_upd_s2[23:0]),
+      .slot_upd_size(slot_upd_s2[55:24]),
       .ofile_dbg(obr_s2),
       .obr_idx(obr_idx),
       .obr_shadow(obr_shadow_q),

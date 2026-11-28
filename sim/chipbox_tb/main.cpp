@@ -71,6 +71,7 @@ struct Tb {
         top.data_write = 0; top.bte = 0; top.cti = 0;
         top.mem_busy = 0; top.mem_rdata = 0; top.mem_rdata_valid = 0;
         top.slot_upd_info = 0;
+        top.slot_upd_size = 0;
         for (int i = 0; i < 8; i++) step();
         top.reset = 0;
     }
