@@ -51,6 +51,7 @@
 //   0x17 RW — фазовый инкремент clock-enable SN76489 (3.579545 МГц)
 //   0x2C RW — фильтр Mega Drive: 0 Model 1, 1 Model 2, 2 минимальный, 3 выкл.
 //   0x3E RW — FM DAC Mega Drive: 0 YM3438, 1 YM2612 (ladder effect)
+//   0x3F RW — ФНЧ PC Engine AV Booster 4 кГц: бит 0 — включён
 //
 // Режим GBS (бит 3 регистра 0x2, запуск — бит 2, как NSF): SM83 + GB APU
 // (gbsbox, свой клоковый домен ~4.19 МГц); GBS-данные в том же регионе
@@ -829,6 +830,9 @@ module chipbox #(
           // Тип FM DAC общий для домашнего и аркадного вариантов: в обоих
           // есть jt12, а фирмварь включает эффект только у файлов Mega Drive.
           6'h3E: ym2612_mode <= data_write[0];
+`ifdef M4_HAS_HOME
+          6'h3F: pce_lpf_en <= data_write[0];
+`endif
           // Структура параметров openfile: 0x35 — индекс слова, 0x36 —
           // слово с автоинкрементом. Вне гейтов вариантов: плейлисты
           // нужны и домашнему ядру, и аркадному.
@@ -2658,10 +2662,22 @@ module chipbox #(
   endfunction
 
 `ifdef M4_HAS_HOME
-  // Готовый отсчёт до сведения в моно: фильтр NES выключен — берём выход
-  // тракта Mega Drive, иначе выход тракта NES.
-  wire signed [15:0] out_pre_l = nes_flt_mode == 2'd3 ? md_out_l : sat16_nf(nf_lp_l);
-  wire signed [15:0] out_pre_r = nes_flt_mode == 2'd3 ? md_out_r : sat16_nf(nf_lp_r);
+  // PC Engine AV Booster: по записи MDFourier наш тракт был ярче на
+  // 3.8/7.9/10.1 дБ в полосах 4/8/12 кГц. ФНЧ первого порядка 4 кГц даёт
+  // близкую кривую. У других выходов АЧХ своя, поэтому режим выключаемый.
+  reg pce_lpf_en = 0;
+  reg signed [NF_W-1:0] pce_lp_l = 0, pce_lp_r = 0;
+  wire signed [15:0] console_out_l = nes_flt_mode == 2'd3 ? md_out_l : sat16_nf(nf_lp_l);
+  wire signed [15:0] console_out_r = nes_flt_mode == 2'd3 ? md_out_r : sat16_nf(nf_lp_r);
+  wire signed [NF_W-1:0] pce_in_l = {{(NF_W - 24) {console_out_l[15]}}, console_out_l, 8'b0};
+  wire signed [NF_W-1:0] pce_in_r = {{(NF_W - 24) {console_out_r[15]}}, console_out_r, 8'b0};
+  wire signed [NF_W-1:0] pce_d_l = pce_in_l - pce_lp_l;
+  wire signed [NF_W-1:0] pce_d_r = pce_in_r - pce_lp_r;
+  // 13/32 = 0.40625 при 48 кГц: частота среза 4.06 кГц.
+  wire signed [NF_W-1:0] pce_next_l = pce_lp_l + ((pce_d_l * 13 + 16) >>> 5);
+  wire signed [NF_W-1:0] pce_next_r = pce_lp_r + ((pce_d_r * 13 + 16) >>> 5);
+  wire signed [15:0] out_pre_l = pce_lpf_en ? sat16_nf(pce_lp_l) : console_out_l;
+  wire signed [15:0] out_pre_r = pce_lpf_en ? sat16_nf(pce_lp_r) : console_out_r;
 
   // Выход тракта Mega Drive — он же вход тракта NES
   wire signed [15:0] md_out_l = md_lpf_mode == 2'd3 ? sat16(avg_l) : lpf_y_l;
@@ -2769,6 +2785,10 @@ module chipbox #(
         nf_h1y_r <= nf_s1_r;
         nf_s1r_r <= nf_s1_r;
         nf_st <= 2'd1;
+        // ФНЧ PC Engine считается всегда: переключение режима не подставляет
+        // застоявшееся состояние и не даёт длинного переходного щелчка.
+        pce_lp_l <= pce_next_l;
+        pce_lp_r <= pce_next_r;
         chip_left  <= out_mode == 2'd1 ? mono_of(out_pre_l, out_pre_r)
                     : out_mode == 2'd2 ? narrow_of(out_pre_l, out_pre_r)
                     : out_pre_l;

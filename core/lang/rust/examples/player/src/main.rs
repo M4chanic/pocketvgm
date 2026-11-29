@@ -419,6 +419,7 @@ fn vu_tick(last: &mut u32) {
         md_filter_tick();
         md_dac_tick();
         nes_filter_tick();
+        pce_filter_tick();
         mono_tick();
         ui::scroll_tick();
     }
@@ -670,6 +671,37 @@ fn nes_filter_set(on: bool) {
     let m = if on { nes_filter_mode() } else { 3 };
     NES_FILTER_CUR.store(m, Relaxed);
     chipbox_write(0x2D, m);
+}
+
+/// Необязательный ФНЧ PC Engine AV Booster (переменная 0x1000_0114).
+fn pce_filter_mode() -> u32 {
+    let p = unsafe { litex_openfpga::litex_pac::Peripherals::steal() };
+    p.APF_INTERACT.interact5.read().bits() & 1
+}
+
+static PCE_FILTER_ON: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+static PCE_FILTER_CUR: core::sync::atomic::AtomicU32 =
+    core::sync::atomic::AtomicU32::new(u32::MAX);
+
+fn pce_filter_set(on: bool) {
+    use core::sync::atomic::Ordering::Relaxed;
+    PCE_FILTER_ON.store(on, Relaxed);
+    let m = if on { pce_filter_mode() } else { 0 };
+    PCE_FILTER_CUR.store(m, Relaxed);
+    chipbox_write(0x3F, m);
+}
+
+fn pce_filter_tick() {
+    use core::sync::atomic::Ordering::Relaxed;
+    if !PCE_FILTER_ON.load(Relaxed) {
+        return;
+    }
+    let m = pce_filter_mode();
+    if m != PCE_FILTER_CUR.load(Relaxed) {
+        PCE_FILTER_CUR.store(m, Relaxed);
+        chipbox_write(0x3F, m);
+    }
 }
 
 /// Диагностика перемотки: f — бит FF в контрол-слове, которое фирмварь
@@ -2823,6 +2855,7 @@ fn vgm_play(staged: &'static [u8], pl: &PlayCtx) -> Ctl {
     // 14 кГц, задокументированная на NESdev. Включаем только там, где это
     // действительно Famicom.
     nes_filter_set(nes_clk != 0);
+    pce_filter_set(huc_clk != 0);
     // RF5C164 (Mega CD) и его аркадный родич RF5C68. Отсчёт чип выдаёт раз
     // в 384 такта своей тактовой; гейн предварительный, калибруется методом
     // задачи 69.
