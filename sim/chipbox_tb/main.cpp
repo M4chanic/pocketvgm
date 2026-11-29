@@ -173,6 +173,7 @@ static uint32_t apu_gain_opt = 0;
 // причине: на рабочем множителе громкие рипы с CD упираются в шкалу, и
 // настоящий пик из рендера не виден.
 static uint32_t huc_gain_opt = 0;
+static uint32_t pce_filter_opt = 0;   // --pce-filter: ФНЧ AV Booster 4 кГц
 static uint32_t opll_gain_opt = 0;   // --opll-gain: гейн OPLL (YM2413/VRC7) на OPL3
 static uint32_t pwm_gain_opt = 86;   // --pwm-gain: гейн PWM 32X (см. фирмварь)
 
@@ -837,6 +838,7 @@ static int huc_selftest(const char* out, double seconds) {
     tb.wb(0xC, true, 0);
     tb.wb(0x15, true, 0);
     tb.wb(0x28, true, 64);        // huc_gain
+    tb.wb(0x3F, true, pce_filter_opt);
     tb.wb(0x27, true, (uint32_t)(3579545.0 / CLK_HZ * 4294967296.0 + 0.5));
 
     tb.wb(2, true, 1);
@@ -1543,6 +1545,7 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--narrow")) { mono_opt = 2; }
         else if (!strcmp(argv[i], "--apu-gain") && i + 1 < argc) { apu_gain_opt = atoi(argv[++i]); }
         else if (!strcmp(argv[i], "--huc-gain") && i + 1 < argc) { huc_gain_opt = atoi(argv[++i]); }
+        else if (!strcmp(argv[i], "--pce-filter")) { pce_filter_opt = 1; }
         else if (!strcmp(argv[i], "--opll-gain") && i + 1 < argc) { opll_gain_opt = atoi(argv[++i]); }
         else if (!strcmp(argv[i], "--pwm-gain") && i + 1 < argc) { pwm_gain_opt = atoi(argv[++i]); }
         else if (!strcmp(argv[i], "--out-rate-selftest")) { return outrate_selftest(); }
@@ -2089,6 +2092,7 @@ int main(int argc, char** argv) {
     if (huc_clk) {
         tb.wb(0x27, true, (uint32_t)((double)huc_clk / CLK_HZ * 4294967296.0 + 0.5));
         tb.wb(0x28, true, gain_of(huc_gain_opt ? huc_gain_opt : 150u, 0x1B));   // уровень см. в фирмвари
+        tb.wb(0x3F, true, pce_filter_opt);
     }
     if (opn_clk) {
         // Делители сняты с эталона (libvgm, fmopn.c): FM идёт с частотой

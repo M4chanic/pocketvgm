@@ -95,6 +95,26 @@
         ]
       },
       {
+        "name": "PC Engine filter",
+        "id": 6,
+        "type": "list",
+        "enabled": true,
+        "persist": true,
+        "writeonly": true,
+        "address": "0x10000114",
+        "defaultval": 0,
+        "options": [
+          {
+            "value": 0,
+            "name": "Off"
+          },
+          {
+            "value": 1,
+            "name": "AV Booster (4 kHz)"
+          }
+        ]
+      },
+      {
         "name": "Output",
         "id": 4,
         "type": "list",

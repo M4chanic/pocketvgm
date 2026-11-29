@@ -40,6 +40,7 @@ jobs:
           ./chipbox_tb --gbs-int-selftest
           ./chipbox_tb --scc-selftest
           ./chipbox_tb --huc-selftest
+          ./chipbox_tb --pce-filter --huc-selftest
           ./chipbox_tb --okim-selftest
           ./chipbox_tb --k060-selftest
           ./chipbox_tb --sid-selftest
