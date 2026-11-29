@@ -35,6 +35,7 @@ module jt12 (
     output          irq_n,
     // configuration
     input           en_hifi_pcm,
+    input           ym2612,
     // combined output
     output  signed  [15:0]  snd_right,
     output  signed  [15:0]  snd_left,
@@ -55,6 +56,7 @@ jt12_top u_jt12(
     .irq_n  ( irq_n ),
     // configuration
     .en_hifi_pcm    ( en_hifi_pcm ),
+    .ym2612         ( ym2612      ),
     // Unused ADPCM pins
     .adpcma_addr    (      ), // real hardware has 10 pins multiplexed through RMPX pin
     .adpcma_bank    (      ),

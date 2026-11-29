@@ -49,6 +49,8 @@
 //   0x15 RW — коэффициенты микса 3: [7:0] YM2612, [15:8] SN76489
 //   0x16 RW — фазовый инкремент clock-enable YM2612 (7.670453 МГц)
 //   0x17 RW — фазовый инкремент clock-enable SN76489 (3.579545 МГц)
+//   0x2C RW — фильтр Mega Drive: 0 Model 1, 1 Model 2, 2 минимальный, 3 выкл.
+//   0x3E RW — FM DAC Mega Drive: 0 YM3438, 1 YM2612 (ladder effect)
 //
 // Режим GBS (бит 3 регистра 0x2, запуск — бит 2, как NSF): SM83 + GB APU
 // (gbsbox, свой клоковый домен ~4.19 МГц); GBS-данные в том же регионе
@@ -824,6 +826,9 @@ module chipbox #(
           // Режим вывода — вне гейта: пункт «Output» есть в меню обоих
           // ядер, значит и регистр должен приниматься обоими
           6'h30: out_mode <= data_write[1:0];
+          // Тип FM DAC общий для домашнего и аркадного вариантов: в обоих
+          // есть jt12, а фирмварь включает эффект только у файлов Mega Drive.
+          6'h3E: ym2612_mode <= data_write[0];
           // Структура параметров openfile: 0x35 — индекс слова, 0x36 —
           // слово с автоинкрементом. Вне гейтов вариантов: плейлисты
           // нужны и домашнему ядру, и аркадному.
@@ -1991,6 +1996,7 @@ module chipbox #(
   // YM2612 (jt12) + SN76489 (jt89) — Sega Genesis / Master System
   reg fm_cs_n = 1;
   reg fm_wr_n = 1;
+  reg ym2612_mode = 0;
   reg [1:0] fm_addr = 0;
   reg [7:0] fm_din = 0;
   wire [7:0] fm_dout;
@@ -2009,6 +2015,7 @@ module chipbox #(
       .dout(fm_dout),
       .irq_n(),
       .en_hifi_pcm(1'b0),  // без hifi-интерполятора DAC — экономия площади
+      .ym2612(ym2612_mode),
       .snd_right(fm_snd_r),
       .snd_left(fm_snd_l),
       .snd_sample(fm_sample)

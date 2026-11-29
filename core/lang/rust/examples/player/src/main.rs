@@ -417,6 +417,7 @@ fn vu_tick(last: &mut u32) {
         let v = chipbox_read(0x1A);
         ui::vu(v as u16, (v >> 16) as u16);
         md_filter_tick();
+        md_dac_tick();
         nes_filter_tick();
         mono_tick();
         ui::scroll_tick();
@@ -601,6 +602,28 @@ fn md_filter_tick() {
     if m != MD_FILTER_CUR.load(Relaxed) {
         MD_FILTER_CUR.store(m, Relaxed);
         chipbox_write(0x2C, m);
+    }
+}
+
+/// Модель FM DAC из меню ядра (переменная по адресу 0x1000_0110):
+/// 0 — чистый YM3438, 1 — YM2612 с ladder effect.
+fn md_dac_mode() -> u32 {
+    let p = unsafe { litex_openfpga::litex_pac::Peripherals::steal() };
+    p.APF_INTERACT.interact4.read().bits() & 1
+}
+
+static MD_DAC_CUR: core::sync::atomic::AtomicU32 =
+    core::sync::atomic::AtomicU32::new(u32::MAX);
+
+fn md_dac_tick() {
+    use core::sync::atomic::Ordering::Relaxed;
+    if !MD_FILTER_ON.load(Relaxed) {
+        return;
+    }
+    let m = md_dac_mode();
+    if m != MD_DAC_CUR.load(Relaxed) {
+        MD_DAC_CUR.store(m, Relaxed);
+        chipbox_write(0x3E, m);
     }
 }
 
@@ -2792,6 +2815,9 @@ fn vgm_play(staged: &'static [u8], pl: &PlayCtx) -> Ctl {
         let m = if on { md_filter_mode() } else { 3 };
         MD_FILTER_CUR.store(m, Relaxed);
         chipbox_write(0x2C, m);
+        let d = if on { md_dac_mode() } else { 0 };
+        MD_DAC_CUR.store(d, Relaxed);
+        chipbox_write(0x3E, d);
     }
     // Выходной тракт NES (см. chipbox.sv): цепочка ФВЧ 90 и 440 Гц и ФНЧ
     // 14 кГц, задокументированная на NESdev. Включаем только там, где это

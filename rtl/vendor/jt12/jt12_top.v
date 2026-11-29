@@ -37,6 +37,7 @@ module jt12_top (
     output          irq_n,
     // Configuration
     input           en_hifi_pcm,  // high to enable PCM interpolation on YM2612 mode
+    input           ym2612,       // 0: чистый YM3438, 1: DAC YM2612
     // ADPCM pins
     output  [19:0]  adpcma_addr,  // real hardware has 10 pins multiplexed through RMPX pin
     output  [ 4:0]  adpcma_bank,
@@ -643,6 +644,7 @@ generate
 
         jt12_acc u_acc(
             .rst        ( rst       ),
+            .ym2612     ( ym2612    ),
             .clk        ( clk       ),
             .clk_en     ( clk_en    ),
             .op_result  ( op_result ),
