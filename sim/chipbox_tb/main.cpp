@@ -160,6 +160,8 @@ static bool out_stage = true;
 // По умолчанию выключен — ровно как в меню ядра, чтобы стенд играл то же,
 // что железо. Для замеров включается ключом --nes-filter.
 static uint32_t nes_flt_opt = 3;
+// Модель FM DAC Mega Drive (регистр 0x3E): 0 YM3438, 1 YM2612.
+static uint32_t md_dac_opt = 0;
 // Режим вывода, как пункт «Output» в меню ядра (регистр 0x30):
 // 0 стерео, 1 моно (--mono), 2 суженная сцена (--narrow).
 static uint32_t mono_opt = 0;
@@ -317,6 +319,52 @@ static int apu_selftest(const char* out, double seconds) {
     fprintf(stderr, "APU-VGM-тест: peak(вторая половина)=%d, zc=%d → %s\n",
             peak, zc, (peak > 2000 && zc > 100) ? "OK" : "FAIL");
     return 0;
+}
+
+static std::vector<int16_t> ym2612_tone(bool ladder) {
+    Tb tb;
+    mute_all(tb);
+    tb.wb(0x15, true, 64);
+    tb.wb(0x16, true, phase_inc(7670453.0, "YM2612"));
+    tb.wb(0x2C, true, 3);
+    tb.wb(0x3E, true, ladder ? 1 : 0);
+    tb.wb(2, true, 1);
+    for (int i = 0; i < 2048; i++) tb.step();
+    auto reg = [&](uint32_t a, uint32_t v) {
+        tb.wb(0, true, 0xD0000000u | a << 8 | v);
+    };
+    for (uint32_t op : {0u, 4u, 8u, 12u}) {
+        reg(0x30 + op, 1);                  // DT=0, MULT=1
+        reg(0x40 + op, op == 12 ? 65 : 127); // один тихий несущий оператор
+        reg(0x50 + op, 0x1F);               // быстрый attack
+        reg(0x80 + op, 0x0F);
+    }
+    reg(0xB0, 7);                          // algorithm 7
+    reg(0xB4, 0xC0);                       // обе стороны
+    reg(0xA0, 0x5D);
+    reg(0xA4, 0x22);
+    reg(0x28, 0xF0);
+    while (tb.cycle < (uint64_t)(0.3 * CLK_HZ)) tb.step();
+    return tb.pcm;
+}
+
+static int ym2612_selftest() {
+    std::vector<int16_t> clean = ym2612_tone(false);
+    std::vector<int16_t> ladder = ym2612_tone(true);
+    size_t n = std::min(clean.size(), ladder.size());
+    if (n == 0) return 1;
+    double signal = 0, difference = 0;
+    int peak = 0;
+    for (size_t i = n / 2; i < n; i++) {
+        signal += (double)clean[i] * clean[i];
+        double d = (double)ladder[i] - clean[i];
+        difference += d * d;
+        peak = std::max(peak, (int)abs(clean[i]));
+    }
+    double ratio = sqrt(difference / signal);
+    fprintf(stderr, "YM2612 DAC: чистый пик=%d, изменение сигнала %.1f%% -> %s\n",
+            peak, ratio * 100, peak > 20 && ratio > 0.01 ? "OK" : "FAIL");
+    return peak > 20 && ratio > 0.01 ? 0 : 1;
 }
 
 // Селфтест NSF-режима: 6502 играет пульс с растущей высотой.
@@ -1490,6 +1538,7 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--nsf-selftest")) selftest = true;
         else if (!strcmp(argv[i], "--no-out-stage")) { out_stage = false; }
         else if (!strcmp(argv[i], "--nes-filter") && i + 1 < argc) { nes_flt_opt = atoi(argv[++i]); }
+        else if (!strcmp(argv[i], "--ym2612")) { md_dac_opt = 1; }
         else if (!strcmp(argv[i], "--mono")) { mono_opt = 1; }
         else if (!strcmp(argv[i], "--narrow")) { mono_opt = 2; }
         else if (!strcmp(argv[i], "--apu-gain") && i + 1 < argc) { apu_gain_opt = atoi(argv[++i]); }
@@ -1499,6 +1548,7 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--out-rate-selftest")) { return outrate_selftest(); }
         else if (!strcmp(argv[i], "--vu-selftest")) { return vu_selftest(); }
         else if (!strcmp(argv[i], "--apu-selftest")) { return apu_selftest("apu_st.wav", 1.0); }
+        else if (!strcmp(argv[i], "--ym2612-selftest")) { return ym2612_selftest(); }
         else if (!strcmp(argv[i], "--gbs-selftest")) { return gbs_selftest(out, 2.0); }
         else if (!strcmp(argv[i], "--gbs-int-selftest")) { return gbs_int_selftest(out, 2.0); }
         else if (!strcmp(argv[i], "--sid-selftest")) { return sid_selftest(out, 2.0); }
@@ -1998,6 +2048,7 @@ int main(int argc, char** argv) {
     // Выходной ФНЧ Mega Drive: только для файлов с YM2612 — у OPN-рипов
     // тот же jt12, но фильтра приставки в тракте нет. 0 = Model 1
     tb.wb(0x2C, true, fm_clk ? 0u : 3u);
+    tb.wb(0x3E, true, fm_clk ? md_dac_opt : 0u);
     tb.wb(0x2D, true, nes_clk ? nes_flt_opt : 3u);
     tb.wb(0x30, true, mono_opt);
     // RF5C164 (Mega CD) и родич RF5C68: отсчёт раз в 384 такта тактовой

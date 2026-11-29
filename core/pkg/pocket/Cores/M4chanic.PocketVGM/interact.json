@@ -75,6 +75,26 @@
         ]
       },
       {
+        "name": "Mega Drive FM DAC",
+        "id": 5,
+        "type": "list",
+        "enabled": true,
+        "persist": true,
+        "writeonly": true,
+        "address": "0x10000110",
+        "defaultval": 0,
+        "options": [
+          {
+            "value": 0,
+            "name": "YM3438 (clean)"
+          },
+          {
+            "value": 1,
+            "name": "YM2612 (ladder)"
+          }
+        ]
+      },
+      {
         "name": "Output",
         "id": 4,
         "type": "list",
