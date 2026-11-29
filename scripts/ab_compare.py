@@ -18,12 +18,10 @@
   VGM/VGZ — libvgm (ValleyBell), цель vgm2wav; cmake ставится через
             pip3 install --break-system-packages cmake, в системе его нет.
             Запуск: vgm2wav --samplerate 44100 файл.vgz эталон.wav
-  GBS     — gbsplay (mmitch), configure с отключёнными звуковыми
-            выходами; цель test падает, но бинарник собирается.
-            Запуск: gbsplay -o wav -O эталон.wav -r 44100 -t СЕК -f 0 -g 0
-                    файл.gbs ПОДПЕСНЯ ПОДПЕСНЯ
-  NSF     — gme2wav, своя обёртка вокруг libgme; сборка описана в шапке
-            scripts/gme2wav.c. Запуск: gme2wav файл.nsf ПОДПЕСНЯ СЕК выход.wav
+  GBS     — gme2wav, своя обёртка вокруг libgme; сборка описана в шапке
+            scripts/gme2wav.c. Можно и gbsplay: -o wav -O эталон.wav
+            -r 44100 -t СЕК -f 0 -g 0 файл.gbs ПОДПЕСНЯ ПОДПЕСНЯ
+  NSF     — тот же gme2wav. Запуск: gme2wav файл.nsf ПОДПЕСНЯ СЕК выход.wav
   SID     — рендерера пока нет, такие файлы проверяются только на «не молчит»
 
 Наш звук берётся из sim/chipbox_tb. ВНИМАНИЕ: у chipbox_tb ключи -t и -o

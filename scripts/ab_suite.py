@@ -73,9 +73,9 @@ def render_ref(track, out, seconds):
                         "-t", str(seconds), "-f", "0", "-g", "0", "-q",
                         str(track), "1", "1"], capture_output=True, timeout=300)
         return out.exists()
-    if ext == ".nsf" and GME2WAV:
-        # Подпесня 1: стенд в nsf_file всегда заводит первую (LDA #0 в
-        # стабе), и номер здесь считается с единицы — как у gbsplay.
+    if ext in (".nsf", ".gbs") and GME2WAV:
+        # libgme закрывает и NSF, и GBS. Подпесня 1: стенд заводит первую,
+        # а номер здесь считается с единицы — как у gbsplay.
         subprocess.run([str(GME2WAV), str(track), "1", str(seconds), str(out)],
                        capture_output=True, timeout=300)
         return out.exists()
@@ -156,6 +156,8 @@ def main():
                 hint = ""
                 if t.suffix.lower() == ".gbs":
                     hint = " — стенд собран на быстрой тактовой, для GBS нужен make CLK=57120000"
+                elif t.suffix.lower() in (".vgm", ".vgz"):
+                    hint = " — для OPL/OPLL и Game Boy нужен стенд make CLK=57120000"
                 print(f"{chip:10} {t.name[:30]:30} не уложилось в потолок{hint}", flush=True)
                 continue
             ours, orate = ab.read_wav(str(our), a.t)

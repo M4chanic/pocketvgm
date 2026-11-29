@@ -152,7 +152,10 @@ just picked through Load — then it plays straight away.
   the sound comparison tools are `ab_compare.py` and `ab_suite.py`, which
   measure our rendering against a reference emulator by level, band
   balance and envelope, `tone_check.py`, which calibrates pitch on a
-  single synthetic note, and `corpus.py`, which fetches test material
+  single synthetic note, and `corpus.py`, which fetches test material or
+  indexes a local `Music/` library (`corpus.py music`). `references.py`
+  downloads the official MDFourier recordings of real Mega Drive and PC
+  Engine hardware into the uncommitted `Test/reference/` directory
 - `.github/workflows/` — CI: simulation + self-tests on every push, Quartus
   21.1 bitstream in Docker (seed matrix with best-slack pick on
   workflow_dispatch)

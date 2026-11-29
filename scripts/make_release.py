@@ -26,6 +26,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -125,9 +126,16 @@ def main():
     zip_path.unlink(missing_ok=True)
     # апдейтер лежит в корне карты рядом с Cores — README обещает его
     # в архиве, а собранные руками релизы его теряли
-    subprocess.run(["zip", "-qr", str(zip_path),
-                    "Cores", "Assets", "Platforms", "pocketvgm"],
-                   cwd=dist, check=True)
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
+        for name in ("Cores", "Assets", "Platforms", "pocketvgm"):
+            path = dist / name
+            files = path.rglob("*") if path.is_dir() else (path,)
+            for f in files:
+                if f.is_file() and f.name != ".gitkeep":
+                    z.write(f, f.relative_to(dist))
+    with zipfile.ZipFile(zip_path) as z:
+        if z.testzip() is not None:
+            sys.exit("созданный ZIP не прошёл проверку")
 
     print("\nчто уходит:")
     for f in sorted(dist.rglob("*.rev")) + [common / "boot.bin"]:
