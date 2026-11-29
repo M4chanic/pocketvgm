@@ -10,8 +10,11 @@
     python3 scripts/corpus.py list          что в списке
     python3 scripts/corpus.py fetch         скачать недостающее
     python3 scripts/corpus.py fetch huc6280 только один чип
+    python3 scripts/corpus.py music          индексировать локальную Music/
+    python3 scripts/corpus.py music rf5c164  только один чип из Music/
 """
 
+import gzip
 import os
 import subprocess
 import sys
@@ -63,6 +66,19 @@ CORPUS = {
         ("zophar", "gameboy-gbs/tetris/Tetris%20%28EMU%29.zophar.zip"),
         ("zophar", "gameboy-gbs/super-mario-land/Super%20Mario%20Land%20%28EMU%29.zophar.zip"),
     ],
+    # Эти платформы индексируются из локальной Music/ командой music.
+    "ym2413": [], "rf5c164": [], "rf5c68": [], "pwm32x": [],
+    "fds": [], "vrc7": [], "sid": [],
+    "ym2151": [], "segapcm": [], "msm6258": [], "okim6295": [],
+    "k053260": [], "ym3812": [], "ymf262": [],
+}
+
+CLOCK_FIELDS = {
+    "sn76489": 0x0C, "ym2413": 0x10, "ym2612": 0x2C, "ym2151": 0x30,
+    "segapcm": 0x38, "rf5c68": 0x40, "ym2203": 0x44, "ym2608": 0x48,
+    "ym3812": 0x50, "ymf262": 0x5C, "rf5c164": 0x6C, "pwm32x": 0x70,
+    "ay8910": 0x74, "gameboy": 0x80, "nes": 0x84, "msm6258": 0x90,
+    "okim6295": 0x98, "scc": 0x9C, "huc6280": 0xA4, "k053260": 0xAC,
 }
 
 EXTS = (".vgm", ".vgz", ".nsf", ".gbs", ".sid")
@@ -101,6 +117,57 @@ def tracks(chip=None):
     return sorted(p for p in root.rglob("*") if p.suffix.lower() in EXTS)
 
 
+def vgm_chips(path):
+    """Чипы из полей тактовых, не заходя в команды после заголовка."""
+    try:
+        with gzip.open(path, "rb") if path.suffix.lower() == ".vgz" else open(path, "rb") as f:
+            h = f.read(0x100)
+        if len(h) < 0x40 or h[:4] != b"Vgm ":
+            return set()
+        version = int.from_bytes(h[8:12], "little")
+        end = min(0x100, 0x34 + int.from_bytes(h[0x34:0x38], "little")) \
+            if version >= 0x150 else 0x40
+        chips = {name for name, off in CLOCK_FIELDS.items()
+                 if end >= off + 4 and int.from_bytes(h[off:off + 4], "little") & 0x3FFFFFFF}
+        if end >= 0x14 and int.from_bytes(h[0x10:0x14], "little") & 0x80000000:
+            chips.add("vrc7")
+        if end >= 0x88 and int.from_bytes(h[0x84:0x88], "little") & 0x80000000:
+            chips.add("fds")
+        return chips
+    except (OSError, EOFError):
+        return set()
+
+
+def index_music(only=None):
+    """Связи на локальную библиотеку: файлы не копируются и не попадают в Git."""
+    source = ROOT / "Music"
+    if not source.is_dir():
+        sys.exit(f"нет каталога {source}")
+    linked = 0
+    skipped = 0
+    for path in sorted(source.rglob("*")):
+        if not path.is_file():
+            continue
+        ext = path.suffix.lower()
+        if ext in (".vgm", ".vgz"):
+            chips = vgm_chips(path)
+        else:
+            chips = {{".nsf": "nes", ".gbs": "gameboy", ".sid": "sid"}.get(ext, "")} - {""}
+        for chip in chips:
+            if only and chip != only:
+                continue
+            link = DEST / chip / "Music" / path.relative_to(source)
+            if link.exists():
+                continue
+            link.parent.mkdir(parents=True, exist_ok=True)
+            link.symlink_to(path)
+            linked += 1
+        if ext in EXTS and not chips:
+            skipped += 1
+    print(f"связей добавлено: {linked}; без поддержанного чипа: {skipped}")
+    print(f"корпус: {DEST}")
+
+
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else "list"
     only = sys.argv[2] if len(sys.argv) > 2 else None
@@ -116,6 +183,10 @@ def main():
             print(f"{chip}:")
             for kind, rel in packs:
                 print("   ", fetch_one(kind, rel, chip))
+    elif cmd == "music":
+        if only and only not in CORPUS:
+            sys.exit(f"известны: {', '.join(CORPUS)}")
+        index_music(only)
     else:
         sys.exit(__doc__)
 

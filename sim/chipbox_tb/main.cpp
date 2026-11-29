@@ -1640,6 +1640,16 @@ int main(int argc, char** argv) {
     if (!ym_clk && !ay_clk && !pcm_clk && !adpcm_clk && !nes_clk && !fm_clk && !sn_clk && !opl_clk
         && !scc_clk && !k060_clk && !huc_clk && !opn_clk && !gb_clk_hdr
         && !rf5c_clk && !ym2413_clk && !pwm_clk) { fprintf(stderr, "в файле нет поддержанных чипов\n"); return 1; }
+    // У OPL2/OPLL полуклок ядра 25.45 МГц. На быстрой 8-МГц сборке его
+    // фазовый инкремент больше 2^32 и при приведении к uint32_t заворачивается:
+    // стенд играет неверную высоту и огибающие, а сравнение выглядит как
+    // ошибка транслятора. Лучше не выдавать такой WAV вовсе.
+    if (opl_clk >= CLK_HZ) {
+        fprintf(stderr, "OPL/OPLL требует %.2f МГц при тактовой стенда %.2f МГц — "
+                "пересоберите: make -C sim/chipbox_tb CLK=57120000\n",
+                opl_clk / 1e6, CLK_HZ / 1e6);
+        return 2;
+    }
 
     // VGM → командные слова chipbox (это же будет делать фирмварь)
     // + отдельно собираем data-блоки SegaPCM ROM (тип 0x80)
