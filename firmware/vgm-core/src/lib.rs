@@ -686,6 +686,155 @@ impl<'a> Reader<'a> {
     }
 }
 
+struct GzipInput<F> {
+    fill: F,
+    buf: Vec<u8>,
+    pos: usize,
+    len: usize,
+    remaining: usize,
+}
+
+impl<F> GzipInput<F>
+where
+    F: FnMut(&mut [u8]) -> Option<usize>,
+{
+    fn new(compressed_size: usize, fill: F) -> Self {
+        Self {
+            fill,
+            buf: alloc::vec![0; 256 * 1024],
+            pos: 0,
+            len: 0,
+            remaining: compressed_size,
+        }
+    }
+
+    fn refill(&mut self) -> Result<(), Error> {
+        let want = self.buf.len().min(self.remaining);
+        if want == 0 {
+            return Err(Error::Gzip);
+        }
+        let n = (self.fill)(&mut self.buf[..want]).ok_or(Error::Gzip)?;
+        if n == 0 || n > want {
+            return Err(Error::Gzip);
+        }
+        self.pos = 0;
+        self.len = n;
+        self.remaining -= n;
+        Ok(())
+    }
+
+    fn read_exact(&mut self, out: &mut [u8]) -> Result<(), Error> {
+        let mut done = 0;
+        while done < out.len() {
+            if self.pos == self.len {
+                self.refill()?;
+            }
+            let n = (self.len - self.pos).min(out.len() - done);
+            out[done..done + n].copy_from_slice(&self.buf[self.pos..self.pos + n]);
+            self.pos += n;
+            done += n;
+        }
+        Ok(())
+    }
+
+    fn skip(&mut self, mut n: usize) -> Result<(), Error> {
+        while n != 0 {
+            if self.pos == self.len {
+                self.refill()?;
+            }
+            let take = (self.len - self.pos).min(n);
+            self.pos += take;
+            n -= take;
+        }
+        Ok(())
+    }
+
+    fn chunk(&mut self) -> Result<(&[u8], bool), Error> {
+        if self.pos == self.len {
+            self.refill()?;
+        }
+        Ok((&self.buf[self.pos..self.len], self.remaining == 0))
+    }
+}
+
+/// Распаковывает gzip без одновременного хранения всего сжатого файла.
+/// Callback заполняет переданный буфер следующими байтами; `None` означает
+/// ошибку чтения. `unpacked_size` — ISIZE из последних четырёх байтов gzip.
+pub fn decompress_gzip_stream<F>(
+    compressed_size: usize,
+    unpacked_size: usize,
+    fill: F,
+) -> Result<Vec<u8>, Error>
+where
+    F: FnMut(&mut [u8]) -> Option<usize>,
+{
+    use miniz_oxide::inflate::core::{decompress, inflate_flags, DecompressorOxide};
+    use miniz_oxide::inflate::TINFLStatus;
+
+    if compressed_size < 18 || unpacked_size == 0 {
+        return Err(Error::Gzip);
+    }
+    let mut input = GzipInput::new(compressed_size, fill);
+    let mut header = [0u8; 10];
+    input.read_exact(&mut header)?;
+    if header[..2] != GZIP_MAGIC || header[2] != 8 || header[3] & 0xE0 != 0 {
+        return Err(Error::Gzip);
+    }
+    let flags = header[3];
+    if flags & 0x04 != 0 {
+        let mut xlen = [0u8; 2];
+        input.read_exact(&mut xlen)?;
+        input.skip(u16::from_le_bytes(xlen) as usize)?;
+    }
+    for flag in [0x08, 0x10] {
+        if flags & flag != 0 {
+            loop {
+                let mut byte = [0u8; 1];
+                input.read_exact(&mut byte)?;
+                if byte[0] == 0 {
+                    break;
+                }
+            }
+        }
+    }
+    if flags & 0x02 != 0 {
+        input.skip(2)?;
+    }
+
+    let mut out = Vec::new();
+    out.try_reserve_exact(unpacked_size).map_err(|_| Error::Gzip)?;
+    out.resize(unpacked_size, 0);
+    let mut state = DecompressorOxide::new();
+    let mut out_pos = 0;
+    loop {
+        let (status, consumed, written) = {
+            let (chunk, last) = input.chunk()?;
+            let mut flags = inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF
+                | inflate_flags::TINFL_FLAG_IGNORE_ADLER32;
+            if !last {
+                flags |= inflate_flags::TINFL_FLAG_HAS_MORE_INPUT;
+            }
+            decompress(&mut state, chunk, &mut out, out_pos, flags)
+        };
+        input.pos += consumed;
+        out_pos += written;
+        if status == TINFLStatus::Done {
+            return if out_pos == out.len() { Ok(out) } else { Err(Error::Gzip) };
+        }
+        if consumed == 0
+            && written == 0
+            && !matches!(status, TINFLStatus::NeedsMoreInput)
+        {
+            return Err(Error::Gzip);
+        }
+        if !matches!(status, TINFLStatus::NeedsMoreInput | TINFLStatus::HasMoreOutput)
+            || out_pos > out.len()
+        {
+            return Err(Error::Gzip);
+        }
+    }
+}
+
 /// Если буфер начинается с gzip-магии — распаковывает (.vgz), иначе копирует.
 pub fn decompress(data: &[u8]) -> Result<Vec<u8>, Error> {
     if data.len() >= 2 && data[0..2] == GZIP_MAGIC {
@@ -859,6 +1008,60 @@ mod tests {
             e => panic!("не блок: {e:?}"),
         }
         assert_eq!(r.pos, h.loop_offset.unwrap());
+    }
+
+    #[test]
+    fn streamed_gzip_accepts_fragmented_input() {
+        let gzip = [
+            0x1f, 0x8b, 8, 8, 0, 0, 0, 0, 0, 3, b'x', 0, 0xcb, 0x48, 0xcd, 0xc9,
+            0xc9, 7, 0, 0x86, 0xa6, 0x10, 0x36, 5, 0, 0, 0,
+        ];
+        let mut pos = 0;
+        let out = decompress_gzip_stream(gzip.len(), 5, |dst| {
+            let n = dst.len().min(2).min(gzip.len() - pos);
+            dst[..n].copy_from_slice(&gzip[pos..pos + n]);
+            pos += n;
+            Some(n)
+        })
+        .unwrap();
+        assert_eq!(out, b"hello");
+
+        let mut pos = 0;
+        assert!(decompress_gzip_stream(gzip.len() - 9, 5, |dst| {
+            let n = dst.len().min(gzip.len() - 9 - pos);
+            dst[..n].copy_from_slice(&gzip[pos..pos + n]);
+            pos += n;
+            Some(n)
+        })
+        .is_err());
+    }
+
+    #[test]
+    fn streamed_gzip_matches_large_32x_files_if_present() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../Music/Console/32X");
+        if !dir.exists() {
+            return;
+        }
+        let mut checked = 0;
+        for entry in walk(&dir) {
+            let raw = std::fs::read(&entry).unwrap();
+            if raw.len() <= 7 * 1024 * 1024 || !raw.starts_with(&GZIP_MAGIC) {
+                continue;
+            }
+            let expected = decompress(&raw).unwrap();
+            let mut pos = 0;
+            let actual = decompress_gzip_stream(raw.len(), expected.len(), |dst| {
+                let n = dst.len().min(17_059).min(raw.len() - pos);
+                dst[..n].copy_from_slice(&raw[pos..pos + n]);
+                pos += n;
+                Some(n)
+            })
+            .unwrap();
+            assert_eq!(actual, expected, "{}", entry.display());
+            checked += 1;
+        }
+        assert!(checked > 0);
     }
 
     #[test]
