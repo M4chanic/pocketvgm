@@ -15,7 +15,7 @@ use core::panic::PanicInfo;
 use embedded_alloc::Heap;
 use litex_openfpga::*;
 use riscv_rt::entry;
-use vgm_core::{decompress, Chip, Event, Gd3, Header, Reader};
+use vgm_core::{decompress, decompress_gzip_stream, Chip, Event, Gd3, Header, Reader};
 
 mod files;
 mod font;
@@ -327,15 +327,18 @@ static HEAP: Heap = Heap::empty();
 //   0x40C0_0000  фреймбуфер litex
 //   0x4100_0000  сырой файл из data-слота (7 МБ, см. STAGE_MAX)
 //   0x4170_0000  буфер структур APF (files::STRUCT_BUF)
-//   0x4180_0000  куча плеера (32 МБ — хватает на распакованный VGZ)
-//   0x4380_0000+ стек (растёт вниз от 0x4400_0000)
+//   0x4180_0000  куча плеера (40 МБ, включая распаковку больших VGZ)
+//   0x43C0_0000+ стек (растёт вниз от 0x4400_0000)
 const STAGE_BASE: u32 = 0x4100_0000;
 /// Сколько влезает в отсек сырого файла: до буфера структур APF. Слот
 /// data.json допускает 32 МБ, и файл крупнее затирал буфер, кучу и стек —
 /// это и есть «долго грузит, а потом падает» на больших рипах 32X.
 const STAGE_MAX: u32 = 0x0070_0000;
 const HEAP_BASE: usize = 0x4180_0000;
-const HEAP_SIZE: usize = 32 * 1024 * 1024;
+const HEAP_SIZE: usize = 40 * 1024 * 1024;
+/// При порционной распаковке сжатый файл целиком в памяти не хранится.
+/// 36 МБ на результат оставляют 4 МБ кучи на ввод, состояние inflate и UI.
+const STREAM_VGM_MAX: u32 = 36 * 1024 * 1024;
 
 
 // chipbox на внешнем Wishbone-регионе LiteX
@@ -2332,8 +2335,21 @@ fn main() -> ! {
             if fsize == 0 || fsize == 0xFFFF_FFFF {
                 error_wait("error", "empty file")
             } else if fsize > STAGE_MAX {
-                // Честнее сказать, чем играть обрезанный файл.
-                error_wait("error", "file too large (over 7M)")
+                if files::has_ext(&path, ".vgz") {
+                    match load_large_vgz(fsize) {
+                        Ok(data) => vgm_play(&data, &pl),
+                        Err(LargeVgzError::Read) => error_wait("error", "file read err"),
+                        Err(LargeVgzError::TooLarge(n)) => {
+                            error_wait("VGM", &over_heap_msg(n))
+                        }
+                        Err(LargeVgzError::Decode) => {
+                            error_wait("VGM", "vgz decompress error")
+                        }
+                    }
+                } else {
+                    // Честнее сказать, чем играть обрезанный файл.
+                    error_wait("error", "file too large (over 7M)")
+                }
             } else {
                 let data = load_slot(fsize);
                 let read_failed = data.is_empty() && fsize != 0;
@@ -2441,6 +2457,46 @@ fn load_slot(size: u32) -> &'static [u8] {
     unsafe { core::slice::from_raw_parts(STAGE_BASE as *const u8, size as usize) }
 }
 
+enum LargeVgzError {
+    Read,
+    TooLarge(u32),
+    Decode,
+}
+
+fn load_large_vgz(size: u32) -> Result<alloc::vec::Vec<u8>, LargeVgzError> {
+    let slot = files::slot();
+    if !files::read_slot_part(slot, size - 4, 4, STAGE_BASE) {
+        println!("file read err {}", files::last_err());
+        return Err(LargeVgzError::Read);
+    }
+    let tail = unsafe { core::slice::from_raw_parts(STAGE_BASE as *const u8, 4) };
+    let unpacked = u32::from_le_bytes([tail[0], tail[1], tail[2], tail[3]]);
+    if unpacked == 0 || unpacked > STREAM_VGM_MAX {
+        return Err(LargeVgzError::TooLarge(unpacked));
+    }
+
+    let t0 = chipbox_read(0x18);
+    let mut offset = 0u32;
+    let mut read_failed = false;
+    let result = decompress_gzip_stream(size as usize, unpacked as usize, |dst| {
+        let n = dst.len().min((size - offset) as usize);
+        if !files::read_slot_part(slot, offset, n as u32, dst.as_mut_ptr() as u32) {
+            read_failed = true;
+            println!("file read err {} at {}", files::last_err(), offset);
+            return None;
+        }
+        offset += n as u32;
+        Some(n)
+    });
+    LOAD_MS.store(ticks_ms(t0), core::sync::atomic::Ordering::Relaxed);
+    DEC_MS.store(0, core::sync::atomic::Ordering::Relaxed);
+    if read_failed {
+        Err(LargeVgzError::Read)
+    } else {
+        result.map_err(|_| LargeVgzError::Decode)
+    }
+}
+
 /// Определение формата по магии и запуск
 fn dispatch(staged: &'static [u8], pl: &PlayCtx) -> Ctl {
     if staged.len() >= 5 && &staged[0..5] == b"NESM\x1a" {
@@ -2463,29 +2519,33 @@ fn dispatch(staged: &'static [u8], pl: &PlayCtx) -> Ctl {
     vgm_play(staged, pl)
 }
 
+fn over_heap_msg(size: u32) -> String {
+    let mut msg = String::from("unpacked ");
+    let mb = size / (1024 * 1024);
+    if mb >= 10 {
+        msg.push((b'0' + (mb / 10 % 10) as u8) as char);
+    }
+    msg.push((b'0' + (mb % 10) as u8) as char);
+    msg.push_str("M, over heap");
+    msg
+}
+
 /// Воспроизведение VGM/VGZ: два прохода лупа, затем следующий трек
-fn vgm_play(staged: &'static [u8], pl: &PlayCtx) -> Ctl {
+fn vgm_play(staged: &[u8], pl: &PlayCtx) -> Ctl {
     // .vgz распаковываем в кучу; сырой .vgm играем прямо из staging-буфера
     let decompressed;
     let data: &[u8] = if staged.len() >= 2 && staged[0..2] == vgm_core::GZIP_MAGIC {
         // Размер после распаковки лежит в последних четырёх байтах gzip.
-        // Куче 32 МБ, и рипы 32X с PWM разворачиваются в десятки: без
-        // этой проверки распаковка съедала кучу и падала с паникой уже
-        // после долгой загрузки. Лучше сказать сразу и с числом.
+        // Обычный decompress_to_vec наращивает буфер постепенно, поэтому
+        // оставляем запас кучи под его capacity. Большие сжатые файлы идут
+        // через load_large_vgz с заранее точным размером результата.
         if staged.len() >= 4 {
             let n = staged.len();
             let isize_le = u32::from_le_bytes([
                 staged[n - 4], staged[n - 3], staged[n - 2], staged[n - 1],
             ]);
             if isize_le > 28 * 1024 * 1024 {
-                let mut msg = String::from("unpacked ");
-                let mb = isize_le / (1024 * 1024);
-                if mb >= 10 {
-                    msg.push((b'0' + (mb / 10 % 10) as u8) as char);
-                }
-                msg.push((b'0' + (mb % 10) as u8) as char);
-                msg.push_str("M, over heap");
-                return error_wait("VGM", &msg);
+                return error_wait("VGM", &over_heap_msg(isize_le));
             }
         }
         let t0 = chipbox_read(0x18);

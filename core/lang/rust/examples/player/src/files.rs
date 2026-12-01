@@ -375,8 +375,8 @@ pub fn read_slot_part(slot_id: u32, offset: u32, len: u32, addr: u32) -> bool {
 }
 
 /// APF не обязан присылать 008A после core-initiated openfile. В этом случае
-/// не используем возможно устаревшую datatable: не больше 24 коротких чтений
-/// находят точную длину в пределах поддерживаемых 7 МБ. Код 2 — ожидаемый EOF.
+/// не используем возможно устаревшую datatable: не больше 26 коротких чтений
+/// находят точную длину в пределах 32 МБ из data.json. Код 2 — ожидаемый EOF.
 fn probe_open_size(slot_id: u32) -> Option<u32> {
     fn past_eof(slot_id: u32, offset: u32) -> Option<bool> {
         if read_slot_part(slot_id, offset, 1, crate::STAGE_BASE) {
@@ -388,8 +388,9 @@ fn probe_open_size(slot_id: u32) -> Option<u32> {
         }
     }
 
+    const SLOT_SIZE_MAX: u32 = 0x0200_0000;
     let mut good = 0u32;
-    let mut bad = crate::STAGE_MAX + 1;
+    let mut bad = SLOT_SIZE_MAX + 1;
     while good + 1 < bad {
         let mid = good + (bad - good) / 2;
         if past_eof(slot_id, mid - 1)? {
@@ -398,7 +399,7 @@ fn probe_open_size(slot_id: u32) -> Option<u32> {
             good = mid;
         }
     }
-    if good == crate::STAGE_MAX && !past_eof(slot_id, crate::STAGE_MAX)? {
+    if good == SLOT_SIZE_MAX && !past_eof(slot_id, SLOT_SIZE_MAX)? {
         good += 1;
     }
     LAST_ERR.store(0, core::sync::atomic::Ordering::Relaxed);

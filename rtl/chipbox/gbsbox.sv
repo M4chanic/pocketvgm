@@ -130,9 +130,13 @@ module gbsbox (
   reg [7:0] cram[8192];
   reg [7:0] hram[127];
 
+  // Запись и отладочное чтение делят sys-порт: одновременно они не нужны.
+  // Иначе два чтения (SM83 + readback) и запись создают три порта, и Quartus
+  // разворачивает ROM в две независимые копии по 32 M10K.
+  wire [14:0] rom_sys_addr = stub_wr ? stub_wr_addr : rom_dbg_addr;
   always @(posedge sys_clk) begin
-    if (stub_wr) rom_ram[stub_wr_addr] <= stub_wr_data;
-    rom_dbg_data <= rom_ram[rom_dbg_addr];
+    if (stub_wr) rom_ram[rom_sys_addr] <= stub_wr_data;
+    rom_dbg_data <= rom_ram[rom_sys_addr];
   end
 
   // банк ROM (MBC-подобный)

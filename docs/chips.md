@@ -83,20 +83,77 @@ implemented chips. Measurements (Quartus 21.1):
   (1962 vs 1848 LABs); they fit only with area optimization, which drops the
   system-clock slack to about −4 ns — worse than a normal build.
 
-So the core ships **two bitstreams** in one package (APF allows up to 8, picked
-by the user through `variants.json`):
+The package installs **two separate cores**; APF variants were not usable:
 
-| Variant | Chips | Covers |
+| Core | Chips | Covers |
 |---|---|---|
-| **Console** (default) | YM2612, SN76489, AY, NES APU + VRC6 + VRC7, Game Boy, OPL3 (AdLib and OPLL), SCC, HuC6280, FDS, RF5C164 | Mega Drive, Mega CD, NES, MSX, Game Boy, PC Engine, PC AdLib |
+| **Console** (default) | YM2612, SN76489, AY, NES APU + VRC6 + VRC7, Game Boy, OPL3 (AdLib and OPLL), SCC, HuC6280, FDS, RF5C164, PWM | Mega Drive, 32X, Mega CD, NES, MSX, Game Boy, PC Engine, PC AdLib |
 | **Arcade + X68k** | YM2151, SegaPCM, MSM6258, OKIM6295, K053260 | arcade boards and the Sharp X68000 |
 
-Measured for the Console variant: 17 190 / 18 480 ALMs (93%) with −0.12 ns
-worst-case slack — the best timing the project has had. Splitting the arcade
-FM/PCM cluster out freed about 1 270 ALMs (YM2151 1 050, SegaPCM 116,
-MSM6258 108), and the gating has to cover each chip's plumbing — clock
-enables, ROM fetchers, sequencer states, mixer terms — not just the instance,
-or the area is not actually freed.
+### Measured 0.2.38 resources
 
-The biggest remaining win is unrelated to sound: the RISC-V FPU costs 2 564
-ALMs and the player only uses floating point when computing clock dividers.
+From CI run 46256227423, commit `e18b3bc`, Quartus 21.1, seed 23. ALMs needed
+are shown, not the higher pre-packing placement estimate.
+
+| Core | ALMs | M10K | DSP | Worst setup slack |
+|---|---:|---:|---:|---:|
+| Console | **16 164 / 18 480 (87%)** | **297 / 308 (96%)** | **53 / 66 (80%)** | **−0.477 ns** |
+| Arcade | **13 564 / 18 480 (73%)** | **222 / 308 (72%)** | **43 / 66 (65%)** | **−0.131 ns** |
+
+Console has 2 316 ALMs but only **11 free M10K blocks**. Memory is the main
+constraint for another chip. The worst Console paths are in the LiteX/SDRAM
+output path, not inside a sound chip; additional logic can still worsen them
+through placement and routing.
+
+Top-level consumers in Console (children listed separately are already included
+in their parent and must not be added together):
+
+| Entity | ALMs | M10K | DSP |
+|---|---:|---:|---:|
+| Whole chipbox / sound subsystem | 9 332 | 136 | 46 |
+| LiteX SoC | 5 633 | 136 | 4 |
+| VexRiscv cluster inside LiteX | 3 058 | 23 | 4 |
+| Game Boy box (SM83 + APU) | 1 265 | 81 | 2 |
+| OPL3 | 855 | 10 | 1 |
+| YM2612 (JT12) | 770 | 10 | 1 |
+| FDS | 745 | 0 | 7 |
+| HuC6280 | 559 | 1 | 3 |
+| RF5C164 | 522 | 0 | 4 |
+| NES APU | 521 | 0 | 0 |
+| SCC | 291 | 4 | 0 |
+| OPLL translator | 270 | 2 | 0 |
+| PWM | 126 | 0 | 2 |
+
+The 17 190 / 18 480 ALMs (93%) sometimes mentioned in old notes describe an
+**early Console build with the FPU and SID**, not 0.2.38. The FPU cost 2 564
+ALMs and was removed in 0.2.2; the later SID cost 1 577 ALMs and is also gone.
+Those savings are already spent.
+
+Already applied: OPL3 uses one bank and no hardware timers, PWM has a
+sequential divider, HuC6280 scans channels through shared wave memory, and
+large sample memories use PSRAM.
+
+### Optimization candidates
+
+1. **Remove the duplicate GBS ROM memory.** The 32 KB `rom_ram` is instantiated
+   twice, costing 64 M10K: one copy serves the SM83 and the other the debug
+   readback port. GBS totals 81 M10K with WRAM/cart RAM. A true dual-port RAM
+   or debug-free release build should recover up to **32 M10K** without moving
+   GBS back to the known-broken PSRAM path. Verify with a fitter report and GBS
+   self-tests.
+2. **Measure a smaller video FIFO.** LiteX's framebuffer DMA FIFO has
+   16 384 × 34-bit entries and costs **64 M10K**. A 4 096-entry FIFO could save
+   about 48 blocks, but needs an on-device video underrun test.
+3. **Measure a smaller command FIFO** against dense DPCM streams. Its current
+   4 096 × 32-bit buffer costs 16 M10K. Do not shrink the framework audio FIFO
+   without an APF compatibility test.
+4. **Put file-bridge snapshots and debug counters behind a debug option** after
+   the APF path is stable. The three snapshot arrays cost one M10K each and
+   intentionally trade away hardware diagnostics.
+5. FDS spends seven DSP blocks on several parallel multipliers. A shared or
+   sequential multiplier is possible, but DSP is not the current bottleneck;
+   do not trade it for a large timing or ALM regression.
+6. Avoid global AREA settings as the first response. Historically they produced
+   about −4 ns system slack. SPEED, physical register duplication and logic
+   duplication are deliberate timing choices; change them only after comparing
+   both area and worst slack.
