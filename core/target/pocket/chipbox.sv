@@ -51,6 +51,8 @@
 //   0x17 RW — фазовый инкремент clock-enable SN76489 (3.579545 МГц)
 //   0x2C RW — фильтр Mega Drive: 0 Model 1, 1 Model 2, 2 минимальный, 3 выкл.
 //   0x3E RW — FM DAC Mega Drive: 0 YM3438, 1 YM2612 (ladder effect)
+//   0x38 W  — фазовый инкремент uPD7759 (по умолчанию 640 кГц)
+//   0x39 W  — гейн uPD7759, 1/64 доли (моно на обе стороны)
 //   0x3F RW — ФНЧ PC Engine AV Booster 4 кГц: бит 0 — включён
 //
 // Режим GBS (бит 3 регистра 0x2, запуск — бит 2, как NSF): SM83 + GB APU
@@ -244,6 +246,8 @@ module chipbox #(
   reg [7:0] scc_gain = 8'd64;
   reg [31:0] huc_phase_inc = DEFAULT_HUC_PHASE_INC;
   reg [7:0] huc_gain = 8'd64;
+  reg [31:0] upd_phase_inc = DEFAULT_UPD_PHASE_INC;
+  reg [7:0] upd_gain = 8'd64;
 `endif
 `ifdef M4_HAS_ARCADE
   reg [31:0] okim_phase_inc = DEFAULT_OKIM_PHASE_INC;
@@ -334,6 +338,7 @@ module chipbox #(
   // Konami SCC (K051649): phiM ~1.79 МГц
   localparam [31:0] DEFAULT_SCC_PHASE_INC = 32'((64'd1_789_772 << 32) / CLK_HZ);
   localparam [31:0] DEFAULT_HUC_PHASE_INC = 32'((64'd3_579_545 << 32) / CLK_HZ);
+  localparam [31:0] DEFAULT_UPD_PHASE_INC = 32'((64'd640_000 << 32) / CLK_HZ);
   // RF5C164 выдаёт отсчёт раз в 384 такта своей тактовой: у Mega CD
   // это 12.5 МГц, то есть 32552 Гц.
   localparam [31:0] DEFAULT_RF5C_PHASE_INC = 32'((64'd32_552 << 32) / CLK_HZ);
@@ -859,6 +864,8 @@ module chipbox #(
           6'h32: rf5c_gain <= data_write[7:0];
           6'h33: rf5c_phase_inc <= data_write;
           6'h34: {vrc7_nsf_en, opll_set} <= data_write[1:0];
+          6'h38: upd_phase_inc <= data_write;
+          6'h39: upd_gain <= data_write[7:0];
 `endif
 `ifdef M4_HAS_ARCADE
           6'h23: okim_phase_inc <= data_write;
@@ -1091,6 +1098,13 @@ module chipbox #(
   always @(posedge clk) begin
     cen_huc <= 0;
     if (!pause_r) {cen_huc, huc_cen_phase} <= {1'b0, huc_cen_phase} + {1'b0, huc_phase_inc};
+  end
+
+  reg [31:0] upd_cen_phase = 0;
+  reg cen_upd = 0;
+  always @(posedge clk) begin
+    cen_upd <= 0;
+    if (!pause_r) {cen_upd, upd_cen_phase} <= {1'b0, upd_cen_phase} + {1'b0, upd_phase_inc};
   end
 `endif
 
@@ -1356,6 +1370,34 @@ module chipbox #(
       .o_ROMADDR(),
       .o_SOUND(scc_sound),
       .o_TEST()
+  );
+
+  // NEC uPD7759 в потоковом режиме Sega Pico. VGM подаёт сброс, запуск и
+  // ADPCM-байты; внешняя ROM в этом режиме не используется.
+  reg upd_reset_n = 1;
+  reg upd_start = 0;
+  reg upd_wrn = 1;
+  reg [7:0] upd_din = 0;
+  wire upd_drqn;
+  wire upd_busyn;
+  wire signed [8:0] upd_sound;
+
+  jt7759 upd (
+      .rst(chip_reset || !upd_reset_n),
+      .clk(clk),
+      .cen(cen_upd),
+      .stn(1'b1),
+      .cs(1'b1),
+      .mdn(~upd_start),
+      .busyn(upd_busyn),
+      .wrn(upd_wrn),
+      .din(upd_din),
+      .drqn(upd_drqn),
+      .rom_cs(),
+      .rom_addr(),
+      .rom_data(8'd0),
+      .rom_ok(1'b0),
+      .sound(upd_sound)
   );
 `endif
 
@@ -2439,6 +2481,8 @@ module chipbox #(
   wire signed [15:0] scc_wide = {scc_sound, 5'b00000};
   // HuC6280 стерео, знаковый 16 бит
   wire signed [8:0] g_huc = {1'b0, huc_gain};
+  wire signed [8:0] g_upd = {1'b0, upd_gain};
+  wire signed [15:0] upd_wide = {upd_sound, 7'b0};
 `endif
 `ifdef M4_HAS_ARCADE
   // OKIM6295 моно, знаковый 14 бит -> << 2 (x4) до 16 бит
@@ -2459,8 +2503,10 @@ module chipbox #(
   reg signed [25:0] pwm_l_g = 0, pwm_r_g = 0;
 `ifdef M4_HAS_HOME
   reg signed [25:0] gbl_g, gbr_g, sid_g;
+  reg signed [25:0] upd_g;
 `else
   reg signed [25:0] gbl_g = 0, gbr_g = 0, sid_g = 0;
+  reg signed [25:0] upd_g = 0;
 `endif
 `ifdef M4_HAS_ARCADE
   reg signed [25:0] ym_l_g, ym_r_g, pcm_l_g, pcm_r_g, adpcm_l_g, adpcm_r_g;
@@ -2509,6 +2555,7 @@ module chipbox #(
     scc_g <= (scc_wide * g_scc) >>> 6;
     huc_l_g <= (hucl_hp * g_huc) >>> 6;
     huc_r_g <= (hucr_hp * g_huc) >>> 6;
+    upd_g <= (upd_wide * g_upd) >>> 6;
 `endif
 `ifdef M4_HAS_ARCADE
     okim_g <= (okim_wide * g_okim) >>> 6;
@@ -2517,12 +2564,12 @@ module chipbox #(
 `endif
   end
 
-  // Сумма шестнадцати слагаемых считается своим тактом и регистрируется:
+  // Каждое слагаемое считается своим тактом и регистрируется:
   // дальше по подотсчёту идут усреднение, насыщение, фильтры и сведение,
   // и всё это одной цепочкой от регистров гейнов до выхода давало 20 нс
   // при периоде 17.5. Задержка в один такт (17 нс) на 48 кГц незаметна.
-  wire signed [25:0] mix_l_c = ym_l_g + ay_g + pcm_l_g + adpcm_l_g + apu_g + fds_g + pwm_l_g + rf5c_l_g + gbl_g + sid_g + opl_l_g + fm_l_g + sn_l_g + scc_g + huc_l_g + okim_g + k060_l_g;
-  wire signed [25:0] mix_r_c = ym_r_g + ay_g + pcm_r_g + adpcm_r_g + apu_g + fds_g + pwm_r_g + rf5c_r_g + gbr_g + sid_g + opl_r_g + fm_r_g + sn_r_g + scc_g + huc_r_g + okim_g + k060_r_g;
+  wire signed [25:0] mix_l_c = ym_l_g + ay_g + pcm_l_g + adpcm_l_g + apu_g + fds_g + pwm_l_g + rf5c_l_g + gbl_g + sid_g + opl_l_g + fm_l_g + sn_l_g + scc_g + huc_l_g + upd_g + okim_g + k060_l_g;
+  wire signed [25:0] mix_r_c = ym_r_g + ay_g + pcm_r_g + adpcm_r_g + apu_g + fds_g + pwm_r_g + rf5c_r_g + gbr_g + sid_g + opl_r_g + fm_r_g + sn_r_g + scc_g + huc_r_g + upd_g + okim_g + k060_r_g;
   reg signed [25:0] mix_l = 0, mix_r = 0;
   always @(posedge clk) begin
     mix_l <= mix_l_c;
@@ -2888,6 +2935,7 @@ module chipbox #(
   localparam EXT_RF5C_RAM = 4'h9; // байт в ОЗУ RF5C164
   localparam EXT_OPLL = 4'hA; // регистр OPLL (YM2413/VRC7) -> транслятор в OPL2
   localparam EXT_PWM  = 4'hB; // PWM Sega 32X: [14:12] регистр, [11:0] значение
+  localparam EXT_UPD  = 4'hC; // NEC uPD7759: [9:8] регистр, [7:0] значение
 
   localparam S_IDLE = 4'd0;
   localparam S_DECODE = 4'd1;
@@ -2917,6 +2965,9 @@ module chipbox #(
   localparam S_K060_Z = 5'd29; // строб снят (25 занят S_GBEXT: в M4_SIM оба живут в одном case)
   localparam S_RF5CRAM = 5'd27; // байт в ОЗУ RF5C164: ждём канал записи
   localparam S_OPLL_PUSH = 5'd26; // очередь транслятора OPLL полна: сперва разгружаем её
+  localparam S_UPD_REQ = 5'd28; // ждём запрос очередного байта uPD7759
+  localparam S_UPD_WR = 5'd30;  // строб записи uPD7759
+  localparam S_UPD_START = 5'd31; // ждём выхода чипа из idle после запуска
 
   // Отображение (порт VGM 0xD2, регистр aa) -> адрес MSX ABLO (0x9800+)
   function automatic [7:0] scc_ablo_map(input [2:0] port, input [7:0] r);
@@ -2991,6 +3042,9 @@ module chipbox #(
 `ifdef M4_HAS_HOME
       scc_cs_n <= 1;
       scc_wr_n <= 1;
+      upd_reset_n <= 1;
+      upd_start <= 0;
+      upd_wrn <= 1;
 `endif
 `ifdef M4_HAS_ARCADE
       okim_wrn <= 1;
@@ -3186,6 +3240,19 @@ module chipbox #(
                   rf5c_ram_data <= fifo_q[7:0];
                   state <= S_RF5CRAM;
                 end
+                EXT_UPD: begin
+                  case (fifo_q[9:8])
+                    2'd0: upd_reset_n <= |fifo_q[7:0];
+                    2'd1: begin
+                      upd_start <= |fifo_q[7:0];
+                      if (|fifo_q[7:0]) state <= S_UPD_START;
+                    end
+                    default: begin
+                      upd_din <= fifo_q[7:0];
+                      state <= S_UPD_REQ;
+                    end
+                  endcase
+                end
                 EXT_SCC: begin
                   // порт 7 = разблокировка BR2 (ABHI=0x12, DB=0x3F)
                   if (fifo_q[18:16] == 3'd7) begin
@@ -3327,6 +3394,27 @@ module chipbox #(
         end
 
 `ifdef M4_HAS_HOME
+        S_UPD_START: begin
+          if (!upd_busyn) state <= S_IDLE;
+        end
+        S_UPD_REQ: begin
+          if (upd_busyn && upd_drqn) begin
+            state <= S_IDLE;
+          end else if (!upd_drqn) begin
+            upd_wrn <= 0;
+            scc_wait <= 0;
+            state <= S_UPD_WR;
+          end
+        end
+        S_UPD_WR: begin
+          if (scc_wait == 1) begin
+            upd_wrn <= 1;
+            state <= S_IDLE;
+          end else begin
+            scc_wait <= scc_wait + 1'b1;
+          end
+        end
+
         // SCC: держим CS/WR ассерченными 2 такта cen_scc (чип ловит
         // переход 1->0 по своему клоку), затем снимаем и ждём столько же
         // Пауза, чтобы домен gb_clk успел увидеть фронт тоггла до
