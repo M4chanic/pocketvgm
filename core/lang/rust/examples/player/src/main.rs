@@ -162,6 +162,7 @@ fn mute_all_chips() {
     chipbox_write(0x24, 0); // OKIM6295 (вместе с признаком ss)
     chipbox_write(0x26, 0); // K053260
     chipbox_write(0x28, 0); // HuC6280
+    chipbox_write(0x39, 0); // uPD7759
 }
 
 /// Опрос кнопок по фронту с накоплением: scan() можно звать из любых
@@ -264,6 +265,7 @@ fn vgm_desc(c: &vgm_core::Clocks) -> (&'static str, String) {
     if c.huc6280 != 0 { add("HuC6280"); }
     if c.ym2608 != 0 { add("YM2608"); }
     if c.ym2203 != 0 { add("YM2203"); }
+    if c.upd7759 != 0 && c.upd7759_slave { add("uPD7759"); }
     // Объявленное, но не звучащее — с пометкой. Пустая строка чипов у
     // всего PC Engine была именно из-за пропущенных выше трёх, а про
     // эти лучше сказать прямо, чем сделать вид, что их нет.
@@ -274,7 +276,7 @@ fn vgm_desc(c: &vgm_core::Clocks) -> (&'static str, String) {
         }
         silent.push_str(name);
     };
-    if c.upd7759 != 0 { off("uPD7759"); }
+    if c.upd7759 != 0 && !c.upd7759_slave { off("uPD7759 ROM"); }
     if c.wonderswan != 0 { off("WonderSwan"); }
     // Второго экземпляра чипа в железе нет. Раньше его записи молча
     // терялись, и половина музыки dual-chip файла исчезала без следа.
@@ -287,7 +289,9 @@ fn vgm_desc(c: &vgm_core::Clocks) -> (&'static str, String) {
         chips.push_str(&silent);
         chips.push(')');
     }
-    let system = if c.ym2612 != 0 {
+    let system = if c.upd7759_slave && c.sn76489 != 0 {
+        "Sega Pico"
+    } else if c.ym2612 != 0 {
         "Sega Mega Drive"
     } else if c.ym2151 != 0 && c.sega_pcm != 0 {
         "Sega Arcade"
@@ -377,6 +381,8 @@ const EXT_OPLL: u32 = 0x0A00_0000;
 const GB_GAIN: u32 = 46;
 /// PWM Sega 32X: [14:12] регистр, [11:0] значение
 const EXT_PWM: u32 = 0x0B00_0000;
+/// uPD7759: [9:8] регистр (0 сброс, 1 запуск, 2 данные), [7:0] значение
+const EXT_UPD: u32 = 0x0C00_0000;
 /// Гейн OPLL на OPL3 (VGM и NSF). Снят синтетическим синусом против NES
 /// APU (gain_ratio.py vrc7, стенд на тактовой железа): на 16 наш VRC7
 /// был громче эталона на 3.5 дБ при обеих громкостях (0 и 4), то есть
@@ -2624,6 +2630,7 @@ fn vgm_play(staged: &[u8], pl: &PlayCtx) -> Ctl {
         && header.clocks.rf5c68 == 0
         && header.clocks.ym2413 == 0
         && header.clocks.pwm == 0
+        && (header.clocks.upd7759 == 0 || !header.clocks.upd7759_slave)
     {
         println!("В этом VGM нет поддержанных чипов");
         return error_wait("VGM", "no supported chips in this file");
@@ -2650,6 +2657,11 @@ fn vgm_play(staged: &[u8], pl: &PlayCtx) -> Ctl {
         chipbox_write(7, (((adpcm_clk as u64) << 32) / CHIPBOX_CLK_HZ) as u32);
         chipbox_write(0xA, (header.clocks.okim6258_flags & 3) as u32);
     }
+    let upd_clk = if header.clocks.upd7759_slave { header.clocks.upd7759 } else { 0 };
+    if upd_clk != 0 {
+        chipbox_write(0x38, (((upd_clk as u64) << 32) / CHIPBOX_CLK_HZ) as u32);
+    }
+    chipbox_write(0x39, if upd_clk != 0 { gain_of(header, 64, 0x16) } else { 0 });
     let nes_clk = header.clocks.nes_apu;
     if nes_clk != 0 {
         chipbox_write(0xB, (((nes_clk as u64) << 32) / CHIPBOX_CLK_HZ) as u32);
@@ -3179,6 +3191,9 @@ fn vgm_play(staged: &[u8], pl: &PlayCtx) -> Ctl {
                 // Регистры APU Game Boy $FF10-$FF3F: в VGM адрес идёт
                 // смещением от $FF10, чипу нужен полный младший байт.
                 sink.push(OP_EXT | EXT_GB | ((addr as u32) + 0x10) << 8 | data as u32);
+            }
+            Ok(Event::Write { chip: Chip::Upd7759, addr, data, .. }) if upd_clk != 0 => {
+                sink.push(OP_EXT | EXT_UPD | (addr as u32) << 8 | data as u32);
             }
             Ok(Event::Write { chip: Chip::Rf5c164, addr, data, .. }) => {
                 if addr & 0x7F == 0x07 && data & 0x40 == 0 {

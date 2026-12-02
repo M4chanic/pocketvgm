@@ -32,6 +32,7 @@ game plays but is incomplete — those cases are called out.
 | RF5C164 / RF5C68 | ~2 | Sega Mega CD / CD 32X | custom |
 | PWM (32X) | ~1 | Sega 32X | custom |
 | YM2413 (OPLL) / VRC7 | ~5 | MSX-Music, NES (Lagrange Point) | opl3_fpga + custom register translator |
+| uPD7759 (slave) | — | Sega Pico | jt7759 |
 
 ### Arcade
 
@@ -50,11 +51,14 @@ music already plays through the arcade FM/ADPCM path.
 
 ### Home (current focus)
 
-Nothing queued. The OPLL is served by a register translator in front of the
-OPL3: instrument ROM, 4-bit channel volume, 9-bit F-number and the OPLL
-key-off rules (sustain release rate 5, percussive 7, frozen modulator) are
-rewritten into OPL2 operator registers; the DAMP phase before a retrigger is
-not reproduced.
+- **WonderSwan** — next planned chip: four channels, stereo, sweep/noise/PCM
+  and wave RAM. The openFPGA WonderSwan sound RTL can be adapted without its
+  CPU and savestate infrastructure.
+
+The OPLL is served by a register translator in front of the OPL3: instrument
+ROM, 4-bit channel volume, 9-bit F-number and the OPLL key-off rules (sustain
+release rate 5, percussive 7, frozen modulator) are rewritten into OPL2
+operator registers; the DAMP phase before a retrigger is not reproduced.
 
 ### Arcade (deferred — progress preserved)
 
@@ -68,9 +72,8 @@ not reproduced.
 - QSound, YM2610 (Neo Geo), C352 (Namco), YMF278B — larger/harder.
 
 The RF5C164 keeps its 64 KB of sample RAM in PSRAM, not in block RAM: 64 KB
-would take 64 M10K blocks and only fourteen are free. The module drives an
-address and waits for a byte; the chipbox arbiter serves it, as with OKIM6295
-and K053260.
+would take 64 M10K blocks. The module drives an address and waits for a byte;
+the chipbox arbiter serves it, as with OKIM6295 and K053260.
 
 ## FPGA area
 
@@ -87,23 +90,24 @@ The package installs **two separate cores**; APF variants were not usable:
 
 | Core | Chips | Covers |
 |---|---|---|
-| **Console** (default) | YM2612, SN76489, AY, NES APU + VRC6 + VRC7, Game Boy, OPL3 (AdLib and OPLL), SCC, HuC6280, FDS, RF5C164, PWM | Mega Drive, 32X, Mega CD, NES, MSX, Game Boy, PC Engine, PC AdLib |
+| **Console** (default) | YM2612, SN76489, AY, NES APU + VRC6 + VRC7, Game Boy, OPL3 (AdLib and OPLL), SCC, HuC6280, FDS, RF5C164, PWM, uPD7759 (slave) | Mega Drive, 32X, Mega CD, NES, MSX, Game Boy, PC Engine, PC AdLib, Sega Pico |
 | **Arcade + X68k** | YM2151, SegaPCM, MSM6258, OKIM6295, K053260 | arcade boards and the Sharp X68000 |
 
-### Measured 0.2.38 resources
+### Measured resources
 
-From CI run 46256227423, commit `e18b3bc`, Quartus 21.1, seed 23. ALMs needed
-are shown, not the higher pre-packing placement estimate.
+Quartus 21.1, seed 23. ALMs needed are shown, not the higher pre-packing
+placement estimate. Console 0.2.39 comes from CI 46773837959 (commit
+`d0cffe0`); Arcade is still the 0.2.38 measurement from CI 46256227423.
 
 | Core | ALMs | M10K | DSP | Worst setup slack |
 |---|---:|---:|---:|---:|
-| Console | **16 164 / 18 480 (87%)** | **297 / 308 (96%)** | **53 / 66 (80%)** | **−0.477 ns** |
-| Arcade | **13 564 / 18 480 (73%)** | **222 / 308 (72%)** | **43 / 66 (65%)** | **−0.131 ns** |
+| Console 0.2.39 | **16 120 / 18 480 (87%)** | **265 / 308 (86%)** | **53 / 66 (80%)** | **−0.485 ns** |
+| Arcade 0.2.38 | **13 564 / 18 480 (73%)** | **222 / 308 (72%)** | **43 / 66 (65%)** | **−0.131 ns** |
 
-Console has 2 316 ALMs but only **11 free M10K blocks**. Memory is the main
-constraint for another chip. The worst Console paths are in the LiteX/SDRAM
-output path, not inside a sound chip; additional logic can still worsen them
-through placement and routing.
+The 0.2.39 true-dual-port GBS ROM removed one 32 KB copy and recovered 32 M10K
+versus 0.2.38. Console now has 2 360 ALMs and **43 free M10K blocks**. The worst
+Console paths are in the LiteX/SDRAM output path, not inside a sound chip;
+additional logic can still worsen them through placement and routing.
 
 Top-level consumers in Console (children listed separately are already included
 in their parent and must not be added together):
@@ -135,12 +139,10 @@ large sample memories use PSRAM.
 
 ### Optimization candidates
 
-1. **Remove the duplicate GBS ROM memory.** The 32 KB `rom_ram` is instantiated
-   twice, costing 64 M10K: one copy serves the SM83 and the other the debug
-   readback port. GBS totals 81 M10K with WRAM/cart RAM. A true dual-port RAM
-   or debug-free release build should recover up to **32 M10K** without moving
-   GBS back to the known-broken PSRAM path. Verify with a fitter report and GBS
-   self-tests.
+1. **GBS ROM deduplication is done in 0.2.39.** One true-dual-port 32 KB RAM
+   serves both the SM83 and debug readback; the fitter reports 32 M10K rather
+   than two independent copies. Keep the `ramstyle = "M10K, no_rw_check"`
+   attribute and the GBS self-tests when changing this path.
 2. **Measure a smaller video FIFO.** LiteX's framebuffer DMA FIFO has
    16 384 × 34-bit entries and costs **64 M10K**. A 4 096-entry FIFO could save
    about 48 blocks, but needs an on-device video underrun test.

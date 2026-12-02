@@ -43,6 +43,8 @@ pub enum Chip {
     Opn,
     /// HuC6280 PSG (PC Engine / TurboGrafx-16)
     HuC6280,
+    /// NEC uPD7759: 0 = сброс, 1 = запуск, 2 = байт ADPCM-потока.
+    Upd7759,
     /// RF5C164 — PCM дисковой приставки Mega CD (и родич RF5C68)
     Rf5c164,
     /// OPL-семейство (YM3812/YM3526/YMF262) — играется на нашем OPL3.
@@ -147,6 +149,8 @@ pub struct Clocks {
     /// Адреса полей сняты с настоящих файлов, а не со спецификации.
     pub pwm: u32,
     pub upd7759: u32,
+    /// Старший бит тактовой: потоковый (slave) режим Sega Pico.
+    pub upd7759_slave: bool,
     pub wonderswan: u32,
     /// PCM Sega CD (RF5C164) и его аркадный родич RF5C68: на дисках Mega
     /// CD почти вся музыка идёт через них, без них файл звучит тихо или
@@ -302,6 +306,7 @@ impl Header {
             // честно показать, что часть его не воспроизводится.
             pwm: clock_field(d, 0x70, hdr_end),
             upd7759: clock_field(d, 0x8C, hdr_end),
+            upd7759_slave: hdr_end >= 0x90 && rd32(d, 0x8C).unwrap_or(0) & 0x8000_0000 != 0,
             wonderswan: clock_field(d, 0xC0, hdr_end),
             rf5c164: clock_field(d, 0x6C, hdr_end),
             rf5c68: clock_field(d, 0x40, hdr_end),
@@ -324,7 +329,7 @@ impl Header {
             // он означает T6W28, то есть один чип, а не два.
             second_chip: [
                 0x10, 0x2C, 0x30, 0x38, 0x44, 0x48, 0x50, 0x54, 0x5C, 0x74, 0x80, 0x84, 0x90,
-                0x98, 0x9C, 0xA4, 0xAC,
+                0x8C, 0x98, 0x9C, 0xA4, 0xAC,
             ]
             .iter()
             .any(|&o| dual_bit(d, o, hdr_end))
@@ -588,6 +593,7 @@ impl<'a> Reader<'a> {
             0xB4 => self.reg_write_dual(Chip::NesApu, 0, cmd)?,
             0xB3 => self.reg_write_dual(Chip::GbDmg, 0, cmd)?,
             0xB7 => self.reg_write_dual(Chip::Okim6258, 0, cmd)?,
+            0xB6 => self.reg_write_dual(Chip::Upd7759, 0, cmd)?,
             0xB8 => self.reg_write_dual(Chip::Okim6295, 0, cmd)?,
             0xBA => self.reg_write_dual(Chip::K053260, 0, cmd)?,
             // Второй экземпляр FM-чипов: 0xA1-0xAF — зеркало 0x51-0x5F.
@@ -614,7 +620,7 @@ impl<'a> Reader<'a> {
                     }
                 }
             }
-            0xB0 | 0xB5 | 0xB6 | 0xBB..=0xBF => {
+            0xB0 | 0xB5 | 0xBB..=0xBF => {
                 self.skip(2)?;
                 Event::Write { chip: Chip::Unknown(cmd), port: 0, addr: 0, data: 0 }
             }
@@ -1201,13 +1207,10 @@ mod tests {
         assert_eq!(c.huc6280, 3_579_545);
     }
 
-    /// Чипы, которые мы не играем, но обязаны назвать. Смещения сняты с
-    /// настоящих файлов из архива, а не со спецификации: PWM у 32X,
-    /// uPD7759 у Sega Pico, WonderSwan у своей приставки. Флаг дисковой
-    /// приставки Famicom живёт в старшем бите поля NES APU, который
-    /// clock_field снимает, — проверяем, что он всё-таки виден.
+    /// Смещения дополнительных чипов и их флаги. Старшие биты тактовых
+    /// нельзя терять: у uPD7759 бит 31 выбирает потоковый режим Pico.
     #[test]
-    fn declared_but_silent_chips_are_recognised() {
+    fn additional_chips_and_flags_are_recognised() {
         let mut v = alloc::vec![0u8; 0x100];
         v[0..4].copy_from_slice(VGM_MAGIC);
         v[0x08..0x0C].copy_from_slice(&0x0171u32.to_le_bytes());
@@ -1223,10 +1226,25 @@ mod tests {
         let c = Header::parse(&v).unwrap().clocks;
         assert_eq!(c.pwm, 23_011_360);
         assert_eq!(c.upd7759, 1_000_000);
+        assert!(c.upd7759_slave);
         assert_eq!(c.wonderswan, 3_072_000);
         assert!(c.fds);
         // сам APU остаётся с честной частотой, без флага в старшем бите
         assert_eq!(c.nes_apu, 1_789_773);
+    }
+
+    #[test]
+    fn parses_upd7759_write() {
+        let body = [0xB6, 0x02, 0x74, 0xB6, 0x82, 0x11, 0x66];
+        let d = synth_vgm(&body, None);
+        let h = Header::parse(&d).unwrap();
+        let mut r = Reader::new(&d, h.data_offset);
+        assert_eq!(
+            r.next_event().unwrap(),
+            Event::Write { chip: Chip::Upd7759, port: 0, addr: 2, data: 0x74 }
+        );
+        assert_eq!(r.next_event().unwrap(), Event::SecondChip { cmd: 0xB6 });
+        assert_eq!(r.next_event().unwrap(), Event::End);
     }
 
     /// Команда PWM: регистр в старшем полубайте, значение 12 бит.
