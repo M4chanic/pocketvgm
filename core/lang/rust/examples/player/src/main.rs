@@ -15,7 +15,7 @@ use core::panic::PanicInfo;
 use embedded_alloc::Heap;
 use litex_openfpga::*;
 use riscv_rt::entry;
-use vgm_core::{decompress, decompress_gzip_stream, Chip, Event, Gd3, Header, Reader};
+use vgm_core::{decompress, decompress_gzip_stream, Chip, Event, Gd3, Header, Reader, GZIP_INPUT_CHUNK};
 
 mod files;
 mod font;
@@ -2485,7 +2485,7 @@ fn load_large_vgz(size: u32) -> Result<alloc::vec::Vec<u8>, LargeVgzError> {
     let mut offset = 0u32;
     let mut read_failed = false;
     let result = decompress_gzip_stream(size as usize, unpacked as usize, |dst| {
-        let n = dst.len().min((size - offset) as usize);
+        let n = GZIP_INPUT_CHUNK.min((size - offset) as usize);
         if !files::read_slot_part(slot, offset, n as u32, dst.as_mut_ptr() as u32) {
             read_failed = true;
             println!("file read err {} at {}", files::last_err(), offset);
