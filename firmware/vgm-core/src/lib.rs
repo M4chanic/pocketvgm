@@ -692,6 +692,11 @@ impl<'a> Reader<'a> {
     }
 }
 
+pub const GZIP_INPUT_CHUNK: usize = 256 * 1024;
+/// APF пишет полными 32-битными словами. Запас нужен и для выравнивания
+/// последней записи, и для возможного секторного округления на Pocket.
+const GZIP_READ_PAD: usize = 512;
+
 struct GzipInput<F> {
     fill: F,
     buf: Vec<u8>,
@@ -707,7 +712,7 @@ where
     fn new(compressed_size: usize, fill: F) -> Self {
         Self {
             fill,
-            buf: alloc::vec![0; 256 * 1024],
+            buf: alloc::vec![0; GZIP_INPUT_CHUNK + GZIP_READ_PAD],
             pos: 0,
             len: 0,
             remaining: compressed_size,
@@ -715,11 +720,11 @@ where
     }
 
     fn refill(&mut self) -> Result<(), Error> {
-        let want = self.buf.len().min(self.remaining);
+        let want = GZIP_INPUT_CHUNK.min(self.remaining);
         if want == 0 {
             return Err(Error::Gzip);
         }
-        let n = (self.fill)(&mut self.buf[..want]).ok_or(Error::Gzip)?;
+        let n = (self.fill)(&mut self.buf[..want + GZIP_READ_PAD]).ok_or(Error::Gzip)?;
         if n == 0 || n > want {
             return Err(Error::Gzip);
         }
@@ -1040,6 +1045,40 @@ mod tests {
             Some(n)
         })
         .is_err());
+    }
+
+    #[test]
+    fn streamed_gzip_allows_apf_word_padding() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../Music/Console/32X/After Burner Complete (32X)");
+        if !dir.exists() {
+            return;
+        }
+        for name in [
+            "06 - After Burner.vgz",
+            "01 - Sega Logo.vgz",
+            "08 - After Burner (Extended).vgz",
+            "02 - Maximum Power.vgz",
+            "06 - After Burner.vgz",
+        ] {
+            let raw = std::fs::read(dir.join(name)).unwrap();
+            let expected = decompress(&raw).unwrap();
+            let mut pos = 0;
+            let actual = decompress_gzip_stream(raw.len(), expected.len(), |dst| {
+                let n = GZIP_INPUT_CHUNK.min(raw.len() - pos);
+                let written = (n + 3) & !3;
+                // APF может дописать последнее неполное слово. До запаса в
+                // GzipInput это было переполнение буфера и порча кучи.
+                assert!(written <= dst.len());
+                for i in 0..written {
+                    dst[i] = if pos + i < raw.len() { raw[pos + i] } else { 0xA5 };
+                }
+                pos += n;
+                Some(n)
+            })
+            .unwrap();
+            assert_eq!(actual, expected, "{name}");
+        }
     }
 
     #[test]
