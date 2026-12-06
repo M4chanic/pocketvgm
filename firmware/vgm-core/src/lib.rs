@@ -45,6 +45,8 @@ pub enum Chip {
     HuC6280,
     /// NEC uPD7759: 0 = сброс, 1 = запуск, 2 = байт ADPCM-потока.
     Upd7759,
+    /// Bandai WonderSwan: четыре волновых канала, стерео, sweep/noise/voice.
+    WonderSwan,
     /// RF5C164 — PCM дисковой приставки Mega CD (и родич RF5C68)
     Rf5c164,
     /// OPL-семейство (YM3812/YM3526/YMF262) — играется на нашем OPL3.
@@ -99,6 +101,8 @@ pub enum Event {
     /// Рипы Mega CD пишут сэмплы не только в начале трека, но и по ходу,
     /// поэтому это отдельное событие, а не разовая заливка.
     Rf5cMem { offset: u16, data: u8 },
+    /// Байт в общей памяти WonderSwan (команда 0xC6, big-endian адрес).
+    WsMem { offset: u16, data: u8 },
     /// Заливка ОЗУ сэмплов из блока данных (команда 0x68, «PCM RAM write»).
     ///
     /// Рипы Mega CD грузят сэмплы именно так: блок типа 0x01/0x02 лежит в
@@ -329,7 +333,7 @@ impl Header {
             // он означает T6W28, то есть один чип, а не два.
             second_chip: [
                 0x10, 0x2C, 0x30, 0x38, 0x44, 0x48, 0x50, 0x54, 0x5C, 0x74, 0x80, 0x84, 0x90,
-                0x8C, 0x98, 0x9C, 0xA4, 0xAC,
+                0x8C, 0x98, 0x9C, 0xA4, 0xAC, 0xC0,
             ]
             .iter()
             .any(|&o| dual_bit(d, o, hdr_end))
@@ -503,6 +507,10 @@ impl<'a> Reader<'a> {
         Ok(self.u8()? as u16 | (self.u8()? as u16) << 8)
     }
 
+    fn u16be(&mut self) -> Result<u16, Error> {
+        Ok((self.u8()? as u16) << 8 | self.u8()? as u16)
+    }
+
     fn u24(&mut self) -> Result<u32, Error> {
         Ok(self.u8()? as u32 | (self.u8()? as u32) << 8 | (self.u8()? as u32) << 16)
     }
@@ -596,6 +604,7 @@ impl<'a> Reader<'a> {
             0xB6 => self.reg_write_dual(Chip::Upd7759, 0, cmd)?,
             0xB8 => self.reg_write_dual(Chip::Okim6295, 0, cmd)?,
             0xBA => self.reg_write_dual(Chip::K053260, 0, cmd)?,
+            0xBC => self.reg_write_dual(Chip::WonderSwan, 0, cmd)?,
             // Второй экземпляр FM-чипов: 0xA1-0xAF — зеркало 0x51-0x5F.
             // Регистровое поле у них полные 8 бит (0xB0-0xB6 — это
             // панорама YM2612), поэтому битом 7 второй чип там выбрать
@@ -620,7 +629,7 @@ impl<'a> Reader<'a> {
                     }
                 }
             }
-            0xB0 | 0xB5 | 0xBB..=0xBF => {
+            0xB0 | 0xB5 | 0xBB | 0xBD..=0xBF => {
                 self.skip(2)?;
                 Event::Write { chip: Chip::Unknown(cmd), port: 0, addr: 0, data: 0 }
             }
@@ -641,6 +650,15 @@ impl<'a> Reader<'a> {
                 // ОЗУ сэмплов: смещение 16 бит, затем байт
                 let offset = self.u16()?;
                 Event::Rf5cMem { offset, data: self.u8()? }
+            }
+            0xC6 => {
+                let offset = self.u16be()?;
+                let data = self.u8()?;
+                if offset & 0x8000 != 0 {
+                    Event::SecondChip { cmd }
+                } else {
+                    Event::WsMem { offset, data }
+                }
             }
             0xD2 => {
                 // K051649/K052539 (SCC): pp aa dd — порт, регистр, данные.
@@ -1283,6 +1301,26 @@ mod tests {
             Event::Write { chip: Chip::Upd7759, port: 0, addr: 2, data: 0x74 }
         );
         assert_eq!(r.next_event().unwrap(), Event::SecondChip { cmd: 0xB6 });
+        assert_eq!(r.next_event().unwrap(), Event::End);
+    }
+
+    #[test]
+    fn parses_wonderswan_writes() {
+        let body = [
+            0xBC, 0x08, 0xF7,
+            0xC6, 0x0C, 0x10, 0x5A,
+            0xC6, 0x80, 0x00, 0x11,
+            0x66,
+        ];
+        let d = synth_vgm(&body, None);
+        let h = Header::parse(&d).unwrap();
+        let mut r = Reader::new(&d, h.data_offset);
+        assert_eq!(
+            r.next_event().unwrap(),
+            Event::Write { chip: Chip::WonderSwan, port: 0, addr: 8, data: 0xF7 }
+        );
+        assert_eq!(r.next_event().unwrap(), Event::WsMem { offset: 0x0C10, data: 0x5A });
+        assert_eq!(r.next_event().unwrap(), Event::SecondChip { cmd: 0xC6 });
         assert_eq!(r.next_event().unwrap(), Event::End);
     }
 

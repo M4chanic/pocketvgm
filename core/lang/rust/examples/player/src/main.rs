@@ -163,6 +163,7 @@ fn mute_all_chips() {
     chipbox_write(0x26, 0); // K053260
     chipbox_write(0x28, 0); // HuC6280
     chipbox_write(0x39, 0); // uPD7759
+    chipbox_write(0x3B, 0); // WonderSwan
 }
 
 /// Опрос кнопок по фронту с накоплением: scan() можно звать из любых
@@ -266,6 +267,7 @@ fn vgm_desc(c: &vgm_core::Clocks) -> (&'static str, String) {
     if c.ym2608 != 0 { add("YM2608"); }
     if c.ym2203 != 0 { add("YM2203"); }
     if c.upd7759 != 0 && c.upd7759_slave { add("uPD7759"); }
+    if c.wonderswan != 0 { add("WonderSwan"); }
     // Объявленное, но не звучащее — с пометкой. Пустая строка чипов у
     // всего PC Engine была именно из-за пропущенных выше трёх, а про
     // эти лучше сказать прямо, чем сделать вид, что их нет.
@@ -277,7 +279,6 @@ fn vgm_desc(c: &vgm_core::Clocks) -> (&'static str, String) {
         silent.push_str(name);
     };
     if c.upd7759 != 0 && !c.upd7759_slave { off("uPD7759 ROM"); }
-    if c.wonderswan != 0 { off("WonderSwan"); }
     // Второго экземпляра чипа в железе нет. Раньше его записи молча
     // терялись, и половина музыки dual-chip файла исчезала без следа.
     if c.second_chip { off("2nd chip"); }
@@ -383,6 +384,9 @@ const GB_GAIN: u32 = 46;
 const EXT_PWM: u32 = 0x0B00_0000;
 /// uPD7759: [9:8] регистр (0 сброс, 1 запуск, 2 данные), [7:0] значение
 const EXT_UPD: u32 = 0x0C00_0000;
+/// WonderSwan: регистр с базой 0x80; либо [23:8] адрес RAM и [7:0] байт
+const EXT_WS: u32 = 0x0D00_0000;
+const EXT_WS_MEM: u32 = 0x0E00_0000;
 /// Гейн OPLL на OPL3 (VGM и NSF). Снят синтетическим синусом против NES
 /// APU (gain_ratio.py vrc7, стенд на тактовой железа): на 16 наш VRC7
 /// был громче эталона на 3.5 дБ при обеих громкостях (0 и 4), то есть
@@ -2631,6 +2635,7 @@ fn vgm_play(staged: &[u8], pl: &PlayCtx) -> Ctl {
         && header.clocks.ym2413 == 0
         && header.clocks.pwm == 0
         && (header.clocks.upd7759 == 0 || !header.clocks.upd7759_slave)
+        && header.clocks.wonderswan == 0
     {
         println!("В этом VGM нет поддержанных чипов");
         return error_wait("VGM", "no supported chips in this file");
@@ -2662,6 +2667,12 @@ fn vgm_play(staged: &[u8], pl: &PlayCtx) -> Ctl {
         chipbox_write(0x38, (((upd_clk as u64) << 32) / CHIPBOX_CLK_HZ) as u32);
     }
     chipbox_write(0x39, if upd_clk != 0 { gain_of(header, 64, 0x16) } else { 0 });
+    let ws_clk = header.clocks.wonderswan;
+    if ws_clk != 0 {
+        chipbox_write(0x3A, (((ws_clk as u64) << 32) / CHIPBOX_CLK_HZ) as u32);
+    }
+    // Медиана семи стартовых треков против libvgm: 64 было тише на 11.5 дБ.
+    chipbox_write(0x3B, if ws_clk != 0 { gain_of(header, 240, 0x21) } else { 0 });
     let nes_clk = header.clocks.nes_apu;
     if nes_clk != 0 {
         chipbox_write(0xB, (((nes_clk as u64) << 32) / CHIPBOX_CLK_HZ) as u32);
@@ -3195,6 +3206,12 @@ fn vgm_play(staged: &[u8], pl: &PlayCtx) -> Ctl {
             Ok(Event::Write { chip: Chip::Upd7759, addr, data, .. }) if upd_clk != 0 => {
                 sink.push(OP_EXT | EXT_UPD | (addr as u32) << 8 | data as u32);
             }
+            Ok(Event::Write { chip: Chip::WonderSwan, addr, data, .. }) => {
+                sink.push(OP_EXT | EXT_WS | (addr as u32) << 8 | data as u32);
+            }
+            Ok(Event::WsMem { offset, data }) => {
+                sink.push(OP_EXT | EXT_WS_MEM | (offset as u32) << 8 | data as u32);
+            }
             Ok(Event::Write { chip: Chip::Rf5c164, addr, data, .. }) => {
                 if addr & 0x7F == 0x07 && data & 0x40 == 0 {
                     rf5c_wbank = (data & 0x0F) as u32;
@@ -3421,8 +3438,7 @@ fn vgm_play(staged: &[u8], pl: &PlayCtx) -> Ctl {
                     println!("Отброшено: второй чип {d2}, стерео Game Gear {dgg}");
                 }
                 // Ни одной записи в чипы за весь проход: у файла всё
-                // звучание приходится на то, чего мы не умеем (звук
-                // дисковой приставки Famicom, PWM у 32X, WonderSwan).
+                // звучание приходится на то, чего мы не умеем.
                 // Молча крутить таймер над тишиной — выглядит как
                 // поломка загрузки; лучше сказать прямо.
                 if sink.pushed == 0 {

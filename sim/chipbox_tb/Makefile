@@ -19,6 +19,7 @@ SCC      := ../../rtl/vendor/scc/IKASCC.v ../../rtl/vendor/scc/IKASCC_player_s.v
 OKIM     := $(wildcard ../../rtl/vendor/jt6295/*.v)
 K060     := $(wildcard ../../rtl/vendor/jt053260/*.v)
 UPD      := $(wildcard ../../rtl/vendor/jt7759/*.v)
+WS       := ../../rtl/vendor/wonderswan/wonderswan_sound.sv
 CHIPBOX  := ../../core/target/pocket/chipbox.sv
 
 # Тактовая стенда. По умолчанию 8 МГц — так быстрее считается. Но чипы,
@@ -38,10 +39,10 @@ $(CLKSTAMP):
 	@rm -f .clk-*
 	@touch $@
 
-chipbox_tb: main.cpp $(CLKSTAMP) $(CHIPBOX) $(JT51_SRC) $(JT49_SRC) $(JTOUTRUN) $(NES) $(GB) $(HUC) $(SCC) $(SID) $(OPL) $(UPD)
+chipbox_tb: main.cpp $(CLKSTAMP) $(CHIPBOX) $(JT51_SRC) $(JT49_SRC) $(JTOUTRUN) $(NES) $(GB) $(HUC) $(SCC) $(SID) $(OPL) $(UPD) $(WS)
 	verilator --cc --exe --build -O3 -Wno-fatal --top-module chipbox \
 		-GCLK_HZ=$(CLK) -DM4_SIM -DM4_CLK_HZ=$(CLK).0 -CFLAGS "-DM4_CLK_HZ=$(CLK).0" -I$(VB_HDL) \
-		$(NES) $(GB) $(SID) $(OPL) $(SCC) $(HUC) $(OKIM) $(K060) $(UPD) $(GEN) $(CHIPBOX) $(JT51_SRC) $(JT49_SRC) $(JTOUTRUN) main.cpp -CFLAGS "-O2" -LDFLAGS "-lz" -o ../$@
+		$(NES) $(GB) $(SID) $(OPL) $(SCC) $(HUC) $(OKIM) $(K060) $(UPD) $(WS) $(GEN) $(CHIPBOX) $(JT51_SRC) $(JT49_SRC) $(JTOUTRUN) main.cpp -CFLAGS "-O2" -LDFLAGS "-lz" -o ../$@
 
 # Verilator собирается с -Wno-fatal — иначе не проходит вендорный код.
 # Из-за этого предупреждения в НАШИХ файлах молча терялись: два драйвера
@@ -54,7 +55,7 @@ lint:
 	@python3 ../../scripts/check_multidriver.py
 	@verilator --lint-only -Wno-fatal --top-module chipbox \
 		-GCLK_HZ=$(CLK) -DM4_SIM -DM4_CLK_HZ=$(CLK).0 -CFLAGS "-DM4_CLK_HZ=$(CLK).0" -I$(VB_HDL) \
-		$(NES) $(GB) $(SID) $(OPL) $(SCC) $(HUC) $(OKIM) $(K060) $(UPD) $(GEN) \
+		$(NES) $(GB) $(SID) $(OPL) $(SCC) $(HUC) $(OKIM) $(K060) $(UPD) $(WS) $(GEN) \
 		$(CHIPBOX) $(JT51_SRC) $(JT49_SRC) $(JTOUTRUN) 2>&1 \
 		| grep -E "rtl/chipbox|core/target/pocket" \
 		| grep -E "MULTIDRIVEN|BLKANDNBLK|IMPLICIT|LATCH|SELRANGE" > /tmp/m4lint.txt || true
@@ -62,7 +63,7 @@ lint:
 	@# загейченный регистр видна только здесь. Дважды такое доезжало
 	@# до Quartus и роняло сборку через сорок минут.
 	@verilator --lint-only -Wno-fatal --top-module chipbox -DM4_ARCADE \
-		-GCLK_HZ=57120000 -I$(VB_HDL) ../../rtl/chipbox/*.sv $(UPD) $(CHIPBOX) 2>&1 \
+		-GCLK_HZ=57120000 -I$(VB_HDL) ../../rtl/chipbox/*.sv $(UPD) $(WS) $(CHIPBOX) 2>&1 \
 		| grep "Can.t find definition of variable" > /tmp/m4arc.txt || true
 	@if [ -s /tmp/m4arc.txt ]; then \
 		echo "линт: в аркадном варианте остались негейченые ссылки:"; \
@@ -71,7 +72,7 @@ lint:
 	@# только в симуляции), и та же ловушка тут своя: ссылку на
 	@# загейченный сигнал видно только в этой сборке.
 	@verilator --lint-only -Wno-fatal --top-module chipbox \
-		-GCLK_HZ=57120000 -I$(VB_HDL) ../../rtl/chipbox/*.sv $(UPD) $(CHIPBOX) 2>&1 \
+		-GCLK_HZ=57120000 -I$(VB_HDL) ../../rtl/chipbox/*.sv $(UPD) $(WS) $(CHIPBOX) 2>&1 \
 		| grep "Can.t find definition of variable" > /tmp/m4home.txt || true
 	@if [ -s /tmp/m4home.txt ]; then \
 		echo "линт: в домашнем варианте (без SID) остались негейченые ссылки:"; \

@@ -33,6 +33,7 @@ game plays but is incomplete — those cases are called out.
 | PWM (32X) | ~1 | Sega 32X | custom |
 | YM2413 (OPLL) / VRC7 | ~5 | MSX-Music, NES (Lagrange Point) | opl3_fpga + custom register translator |
 | uPD7759 (slave) | — | Sega Pico | jt7759 |
+| WonderSwan | — | WonderSwan / Color | openfpga-wonderswan, adapted to SystemVerilog |
 
 ### Arcade
 
@@ -51,9 +52,11 @@ music already plays through the arcade FM/ADPCM path.
 
 ### Home (current focus)
 
-- **WonderSwan** — next planned chip: four channels, stereo, sweep/noise/PCM
-  and wave RAM. The openFPGA WonderSwan sound RTL can be adapted without its
-  CPU and savestate infrastructure.
+Nothing queued. WonderSwan uses the adapted openFPGA sound path: four channels,
+stereo, sweep, noise and channel-2 voice; sound DMA and HyperVoice are not used
+by the current VGM corpus. Its gain is 240, matched to libvgm on the opening
+track of each of the seven games in the local corpus; hardware balance still
+needs confirmation.
 
 The OPLL is served by a register translator in front of the OPL3: instrument
 ROM, 4-bit channel volume, 9-bit F-number and the OPLL key-off rules (sustain
@@ -90,7 +93,7 @@ The package installs **two separate cores**; APF variants were not usable:
 
 | Core | Chips | Covers |
 |---|---|---|
-| **Console** (default) | YM2612, SN76489, AY, NES APU + VRC6 + VRC7, Game Boy, OPL3 (AdLib and OPLL), SCC, HuC6280, FDS, RF5C164, PWM, uPD7759 (slave) | Mega Drive, 32X, Mega CD, NES, MSX, Game Boy, PC Engine, PC AdLib, Sega Pico |
+| **Console** (default) | YM2612, SN76489, AY, NES APU + VRC6 + VRC7, Game Boy, OPL3 (AdLib and OPLL), SCC, HuC6280, FDS, RF5C164, PWM, uPD7759 (slave), WonderSwan | Mega Drive, 32X, Mega CD, NES, MSX, Game Boy, PC Engine, PC AdLib, Sega Pico, WonderSwan |
 | **Arcade + X68k** | YM2151, SegaPCM, MSM6258, OKIM6295, K053260 | arcade boards and the Sharp X68000 |
 
 ### Measured resources

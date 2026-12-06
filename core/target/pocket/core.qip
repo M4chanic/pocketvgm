@@ -177,3 +177,4 @@ set_global_assignment -name VERILOG_FILE             [file join $::quartus(qip_p
 set_global_assignment -name VERILOG_FILE             [file join $::quartus(qip_path) "../../../rtl/vendor/jt7759/jt7759_data.v"]
 set_global_assignment -name VERILOG_FILE             [file join $::quartus(qip_path) "../../../rtl/vendor/jt7759/jt7759_div.v"]
 set_global_assignment -name VERILOG_FILE             [file join $::quartus(qip_path) "../../../rtl/vendor/jt7759/jt7759_adpcm.v"]
+set_global_assignment -name SYSTEMVERILOG_FILE       [file join $::quartus(qip_path) "../../../rtl/vendor/wonderswan/wonderswan_sound.sv"]

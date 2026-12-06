@@ -208,6 +208,7 @@ static void mute_all(Tb& tb) {
     tb.wb(0x26, true, 0);   // K053260
     tb.wb(0x28, true, 0);   // HuC6280
     tb.wb(0x39, true, 0);   // uPD7759
+    tb.wb(0x3B, true, 0);   // WonderSwan
 }
 
 // Сторож выходного каскада: строб микса ОБЯЗАН совпадать с частотой i2s.
@@ -1171,6 +1172,101 @@ static int upd_selftest(const char* out) {
     return ok ? 0 : 1;
 }
 
+// WonderSwan: меандр из wave RAM, noise, voice канала 2 и sweep канала 3.
+static int ws_selftest(const char* out) {
+    Tb tb;
+    mute_all(tb);
+    tb.wb(0x3B, true, 64);
+    tb.wb(0x3A, true, phase_inc(3072000.0, "WonderSwan"));
+    tb.wb(2, true, 1);
+    for (int i = 0; i < 4096; i++) tb.step();
+
+    auto reg = [&](int r, int v) { tb.wb(0, true, 0xFD000000u | (r << 8) | (v & 0xFF)); };
+    auto wait = [&](int n) { tb.wb(0, true, 0x80000000u | n); };
+    auto run = [&](double sec) {
+        uint64_t to = tb.cycle + (uint64_t)(sec * CLK_HZ);
+        while (tb.cycle < to) tb.step();
+    };
+    auto peak = [&](size_t from, bool right) {
+        int p = 0;
+        for (size_t i = from; i < tb.pcm.size() / 2; i++)
+            p = std::max(p, (int)std::abs((int)tb.pcm[2 * i + (right ? 1 : 0)]));
+        return p;
+    };
+    auto zc = [&](size_t from, bool right) {
+        int n = 0;
+        int side = right ? 1 : 0;
+        for (size_t i = from + 1; i < tb.pcm.size() / 2; i++) {
+            int a = tb.pcm[2 * (i - 1) + side], b = tb.pcm[2 * i + side];
+            if ((a < 0 && b >= 0) || (a >= 0 && b < 0)) n++;
+        }
+        return n;
+    };
+
+    reg(0x0F, 0x30); // wave RAM 0xC00
+    for (int i = 0; i < 64; i++) {
+        uint32_t a = 0xC00 + i, v = (i & 4) ? 0xFF : 0;
+        tb.wb(0, true, 0xFE000000u | a << 8 | v);
+    }
+    reg(0x00, 0x00); reg(0x01, 0x07); // pitch 0x700
+    reg(0x08, 0xF0);                 // канал 1: только влево
+    reg(0x10, 0x01); reg(0x11, 0x08);
+    run(0.05);
+    size_t tone = tb.pcm.size() / 2;
+    run(0.30);
+    int tone_peak = peak(tone, false), tone_zc = zc(tone, false);
+    int tone_right = peak(tone, true);
+
+    reg(0x06, 0x00); reg(0x07, 0x07);
+    reg(0x0B, 0x0F);                 // канал 4: только вправо
+    reg(0x0E, 0x18);                 // noise enable + reset LFSR
+    reg(0x10, 0x88);
+    run(0.05);
+    size_t noise = tb.pcm.size() / 2;
+    run(0.15);
+    int noise_peak = peak(noise, true), noise_zc = zc(noise, true);
+    int noise_left = peak(noise, false);
+
+    reg(0x10, 0);
+    reg(0x14, 0x01);                 // voice: правая сторона, полная громкость
+    reg(0x09, 0);
+    reg(0x10, 0x22);
+    run(0.05);
+    size_t voice = tb.pcm.size() / 2;
+    for (int i = 0; i < 8; i++) {
+        reg(0x09, (i & 1) ? 0xFF : 0);
+        wait(735);
+    }
+    run(0.20);
+    int voice_peak = peak(voice, true), voice_zc = zc(voice, true);
+    int voice_left = peak(voice, false);
+
+    reg(0x10, 0);
+    reg(0x04, 0x00); reg(0x05, 0x06); // sweep: начальный pitch 0x600
+    reg(0x0A, 0x0F);
+    reg(0x0C, 1); reg(0x0D, 0);       // +1 каждые 8192 такта
+    reg(0x10, 0x44);
+    run(0.05);
+    size_t sweep_early = tb.pcm.size() / 2;
+    run(0.05);
+    int zc_early = zc(sweep_early, true);
+    run(0.15);
+    size_t sweep_late = tb.pcm.size() / 2;
+    run(0.05);
+    int zc_late = zc(sweep_late, true);
+    int sweep_peak = peak(sweep_early, true);
+
+    write_wav_file(out, tb.pcm, (uint32_t)((double)tb.pcm.size() / 2 / (tb.cycle / CLK_HZ) + 0.5));
+    bool ok = tone_peak > 500 && tone_zc > 100 && tone_right == 0
+           && noise_peak > 100 && noise_zc > 3 && noise_left == 0
+           && voice_peak > 500 && voice_zc >= 6 && voice_left == 0
+           && sweep_peak > 100 && zc_early > 0 && zc_late * 100 > zc_early * 110;
+    fprintf(stderr, "селфтест WonderSwan: tone=%d/%d, noise=%d/%d, voice=%d/%d, sweep zc=%d->%d → %s\n",
+            tone_peak, tone_zc, noise_peak, noise_zc, voice_peak, voice_zc,
+            zc_early, zc_late, ok ? "OK" : "FAIL");
+    return ok ? 0 : 1;
+}
+
 // Селфтест паузы (контрол бит 5): тон SN76489, пауза морозит выход
 // (константа, размах ~0), снятие паузы оживляет.
 static int pause_selftest(const char* out) {
@@ -1630,6 +1726,7 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--okim-selftest")) { return okim_selftest(out, 1.0); }
         else if (!strcmp(argv[i], "--k060-selftest")) { return k060_selftest(out, 1.0); }
         else if (!strcmp(argv[i], "--upd-selftest")) { return upd_selftest(out); }
+        else if (!strcmp(argv[i], "--ws-selftest")) { return ws_selftest(out); }
         else if (!strcmp(argv[i], "--gbhz") && i + 1 < argc) { gb_hz_opt = atof(argv[++i]); }
         else if (!strcmp(argv[i], "--gbsong") && i + 1 < argc) { gbs_song_opt = atoi(argv[++i]); }
         else if (!strcmp(argv[i], "--gbsfile") && i + 1 < argc) { return gbs_file(argv[++i], out, max_seconds > 0 ? max_seconds : 4.0, gb_hz_opt, gbs_song_opt); }
@@ -1654,6 +1751,10 @@ int main(int argc, char** argv) {
     uint32_t version = rd32(d, 0x08);
     size_t data_off = (version >= 0x150) ? 0x34 + rd32(d, 0x34) : 0x40;
     size_t hdr_end = std::min(data_off, (size_t)0x100);
+    if (hdr_end > 0xC0) {
+        uint32_t rel = rd32(d, 0xBC);
+        if (rel) hdr_end = std::min(hdr_end, (size_t)0xBC + rel);
+    }
     uint32_t ym_clk = rd32(d, 0x30) & 0x3FFFFFFF;
     uint32_t ay_clk = hdr_end >= 0x78 ? rd32(d, 0x74) & 0x3FFFFFFF : 0;
     uint32_t pcm_clk = hdr_end >= 0x3C ? rd32(d, 0x38) & 0x3FFFFFFF : 0;
@@ -1661,6 +1762,7 @@ int main(int argc, char** argv) {
     uint8_t adpcm_flags = hdr_end >= 0x95 ? d[0x94] : 0;
     uint32_t upd_clk = hdr_end >= 0x90 ? rd32(d, 0x8C) & 0x3FFFFFFF : 0;
     bool upd_slave = hdr_end >= 0x90 && (rd32(d, 0x8C) & 0x80000000u);
+    uint32_t ws_clk = hdr_end >= 0xC4 ? rd32(d, 0xC0) & 0x3FFFFFFF : 0;
     uint32_t nes_clk = hdr_end >= 0x88 ? rd32(d, 0x84) & 0x3FFFFFFF : 0;
     uint32_t gb_clk_hdr = rd32(d, 0x80) & 0x3FFFFFFF;
     uint32_t fm_clk = rd32(d, 0x2C) & 0x3FFFFFFF;
@@ -1709,7 +1811,7 @@ int main(int argc, char** argv) {
 
     if (!ym_clk && !ay_clk && !pcm_clk && !adpcm_clk && !nes_clk && !fm_clk && !sn_clk && !opl_clk
         && !scc_clk && !k060_clk && !huc_clk && !opn_clk && !gb_clk_hdr
-        && !rf5c_clk && !ym2413_clk && !pwm_clk && (!upd_clk || !upd_slave)) {
+        && !rf5c_clk && !ym2413_clk && !pwm_clk && (!upd_clk || !upd_slave) && !ws_clk) {
         fprintf(stderr, "в файле нет поддержанных чипов\n"); return 1;
     }
     // У OPL2/OPLL полуклок ядра 25.45 МГц. На быстрой 8-МГц сборке его
@@ -1797,8 +1899,9 @@ int main(int argc, char** argv) {
         for (auto& e : chip_vols) {
             if (e.chip != chip || e.inst != 0) continue;
             if (e.raw & 0x8000) return e.raw & 0x7FFF;
-            uint32_t base = CHIP_BASE_VOL[chip & 0x1F];
-            if ((chip & 0x80) && (chip & 0x7F) == 0x06) base /= 2;
+            uint8_t idx = chip & 0x7F;
+            uint32_t base = idx < 32 ? CHIP_BASE_VOL[idx] : 0x100;
+            if ((chip & 0x80) && idx == 0x06) base /= 2;
             return base ? (uint32_t)e.raw * 256 / base : 256;
         }
         return 256;
@@ -1820,7 +1923,7 @@ int main(int argc, char** argv) {
     // экземпляра в железе нет) и маски стерео Game Gear. И то, и другое
     // раньше уходило в тишину без сообщения, а маска вдобавок глушила
     // канал шума, потому что попадала в PSG как байт данных.
-    size_t drop2 = 0, drop_gg = 0, upd_writes = 0;
+    size_t drop2 = 0, drop_gg = 0, upd_writes = 0, ws_regs = 0, ws_mem = 0;
     auto wait_ticks = [&](uint32_t n) { if (n) { cmds.push_back(0x80000000u | n); total_ticks += n; } };
     bool run = true;
     while (run && pos < d.size()) {
@@ -1903,6 +2006,23 @@ int main(int argc, char** argv) {
                 upd_writes++;
             }
             pos += 2;
+        }
+        else if (cmd == 0xBC) {
+            if (d[pos] & 0x80) drop2++;
+            else {
+                cmds.push_back(0xFD000000u | (uint32_t)d[pos] << 8 | d[pos+1]);
+                ws_regs++;
+            }
+            pos += 2;
+        }
+        else if (cmd == 0xC6) {
+            uint32_t a = (uint32_t)d[pos] << 8 | d[pos+1];
+            if (a & 0x8000) drop2++;
+            else {
+                cmds.push_back(0xFE000000u | a << 8 | d[pos+2]);
+                ws_mem++;
+            }
+            pos += 3;
         }
         // HuC6280: 0xB9 рег знач -> OP_EXT|EXT_HUC
         // PWM Sega 32X: 0xB2 ad dd -> регистр a, значение 12 бит.
@@ -2107,6 +2227,8 @@ int main(int argc, char** argv) {
     if (drop_gg) fprintf(stderr, "ВНИМАНИЕ: %zu масок стерео Game Gear отброшено "
                                  "(стерео PSG не воспроизводится)\n", drop_gg);
     if (upd_writes) fprintf(stderr, "uPD7759: %zu записей, slave @ %u Гц\n", upd_writes, upd_clk);
+    if (ws_regs || ws_mem)
+        fprintf(stderr, "WonderSwan: регистров %zu, байт wave RAM %zu @ %u Гц\n", ws_regs, ws_mem, ws_clk);
 
     Tb tb;
     // фазовые инкременты cen: Fchip / CLK_HZ * 2^32
@@ -2152,6 +2274,8 @@ int main(int argc, char** argv) {
     tb.wb(0x37, true, pwm_clk ? (uint32_t)pwm_gain_opt : 0u);
     tb.wb(0x39, true, (upd_clk && upd_slave) ? gain_of(64, 0x16) : 0u);
     if (upd_clk && upd_slave) tb.wb(0x38, true, phase_inc(upd_clk, "uPD7759"));
+    tb.wb(0x3B, true, ws_clk ? gain_of(240, 0x21) : 0u);
+    if (ws_clk) tb.wb(0x3A, true, phase_inc(ws_clk, "WonderSwan"));
     // Гейн дисковой приставки: старший бит поля NES APU. Значение
     // откалибровано по отношению к APU против эталона, см. фирмварь.
     tb.wb(0x31, true, (rd32(d, 0x84) & 0x80000000u) ? 46u : 0u);
