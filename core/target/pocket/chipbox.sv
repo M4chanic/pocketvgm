@@ -53,6 +53,8 @@
 //   0x3E RW — FM DAC Mega Drive: 0 YM3438, 1 YM2612 (ladder effect)
 //   0x38 W  — фазовый инкремент uPD7759 (по умолчанию 640 кГц)
 //   0x39 W  — гейн uPD7759, 1/64 доли (моно на обе стороны)
+//   0x3A W  — фазовый инкремент WonderSwan (по умолчанию 3.072 МГц)
+//   0x3B W  — гейн WonderSwan, 1/64 доли, стерео
 //   0x3F RW — ФНЧ PC Engine AV Booster 4 кГц: бит 0 — включён
 //
 // Режим GBS (бит 3 регистра 0x2, запуск — бит 2, как NSF): SM83 + GB APU
@@ -248,6 +250,8 @@ module chipbox #(
   reg [7:0] huc_gain = 8'd64;
   reg [31:0] upd_phase_inc = DEFAULT_UPD_PHASE_INC;
   reg [7:0] upd_gain = 8'd64;
+  reg [31:0] ws_phase_inc = DEFAULT_WS_PHASE_INC;
+  reg [7:0] ws_gain = 8'd240;
 `endif
 `ifdef M4_HAS_ARCADE
   reg [31:0] okim_phase_inc = DEFAULT_OKIM_PHASE_INC;
@@ -339,6 +343,7 @@ module chipbox #(
   localparam [31:0] DEFAULT_SCC_PHASE_INC = 32'((64'd1_789_772 << 32) / CLK_HZ);
   localparam [31:0] DEFAULT_HUC_PHASE_INC = 32'((64'd3_579_545 << 32) / CLK_HZ);
   localparam [31:0] DEFAULT_UPD_PHASE_INC = 32'((64'd640_000 << 32) / CLK_HZ);
+  localparam [31:0] DEFAULT_WS_PHASE_INC = 32'((64'd3_072_000 << 32) / CLK_HZ);
   // RF5C164 выдаёт отсчёт раз в 384 такта своей тактовой: у Mega CD
   // это 12.5 МГц, то есть 32552 Гц.
   localparam [31:0] DEFAULT_RF5C_PHASE_INC = 32'((64'd32_552 << 32) / CLK_HZ);
@@ -866,6 +871,8 @@ module chipbox #(
           6'h34: {vrc7_nsf_en, opll_set} <= data_write[1:0];
           6'h38: upd_phase_inc <= data_write;
           6'h39: upd_gain <= data_write[7:0];
+          6'h3A: ws_phase_inc <= data_write;
+          6'h3B: ws_gain <= data_write[7:0];
 `endif
 `ifdef M4_HAS_ARCADE
           6'h23: okim_phase_inc <= data_write;
@@ -1105,6 +1112,13 @@ module chipbox #(
   always @(posedge clk) begin
     cen_upd <= 0;
     if (!pause_r) {cen_upd, upd_cen_phase} <= {1'b0, upd_cen_phase} + {1'b0, upd_phase_inc};
+  end
+
+  reg [31:0] ws_cen_phase = 0;
+  reg cen_ws = 0;
+  always @(posedge clk) begin
+    cen_ws <= 0;
+    if (!pause_r) {cen_ws, ws_cen_phase} <= {1'b0, ws_cen_phase} + {1'b0, ws_phase_inc};
   end
 `endif
 
@@ -1398,6 +1412,28 @@ module chipbox #(
       .rom_data(8'd0),
       .rom_ok(1'b0),
       .sound(upd_sound)
+  );
+
+  reg ws_reg_wr = 0;
+  reg ws_mem_wr = 0;
+  reg [7:0] ws_reg_addr = 0;
+  reg [7:0] ws_reg_data = 0;
+  reg [15:0] ws_mem_addr = 0;
+  reg [7:0] ws_mem_data = 0;
+  wire signed [15:0] ws_l, ws_r;
+
+  wonderswan_sound ws (
+      .clk(clk),
+      .ce(cen_ws),
+      .reset(chip_reset),
+      .reg_wr(ws_reg_wr),
+      .reg_addr(ws_reg_addr),
+      .reg_data(ws_reg_data),
+      .mem_wr(ws_mem_wr),
+      .mem_addr(ws_mem_addr),
+      .mem_data(ws_mem_data),
+      .audio_l(ws_l),
+      .audio_r(ws_r)
   );
 `endif
 
@@ -2384,6 +2420,10 @@ module chipbox #(
   reg signed [18:0] hucl_hp_y = 0;
   reg signed [16:0] hucr_hp_x = 0;
   reg signed [18:0] hucr_hp_y = 0;
+  reg signed [16:0] ws_hp_x_l = 0;
+  reg signed [18:0] ws_hp_y_l = 0;
+  reg signed [16:0] ws_hp_x_r = 0;
+  reg signed [18:0] ws_hp_y_r = 0;
 
   wire signed [15:0] ay_hp = sat16_19(ay_hp_y);
   wire signed [15:0] apu_hp = sat16_19(apu_hp_y);
@@ -2393,6 +2433,8 @@ module chipbox #(
   wire signed [15:0] sid_hp = sat16_19(sid_hp_y);
   wire signed [15:0] hucl_hp = sat16_19(hucl_hp_y);
   wire signed [15:0] hucr_hp = sat16_19(hucr_hp_y);
+  wire signed [15:0] ws_hp_l = sat16_19(ws_hp_y_l);
+  wire signed [15:0] ws_hp_r = sat16_19(ws_hp_y_r);
 
   // Утечка фильтра: y>>>11, но не меньше +-1, иначе целочисленный хвост
   // «прилипает» и остаётся постоянный DC
@@ -2483,6 +2525,7 @@ module chipbox #(
   wire signed [8:0] g_huc = {1'b0, huc_gain};
   wire signed [8:0] g_upd = {1'b0, upd_gain};
   wire signed [15:0] upd_wide = {upd_sound, 7'b0};
+  wire signed [8:0] g_ws = {1'b0, ws_gain};
 `endif
 `ifdef M4_HAS_ARCADE
   // OKIM6295 моно, знаковый 14 бит -> << 2 (x4) до 16 бит
@@ -2504,9 +2547,11 @@ module chipbox #(
 `ifdef M4_HAS_HOME
   reg signed [25:0] gbl_g, gbr_g, sid_g;
   reg signed [25:0] upd_g;
+  reg signed [25:0] ws_l_g, ws_r_g;
 `else
   reg signed [25:0] gbl_g = 0, gbr_g = 0, sid_g = 0;
   reg signed [25:0] upd_g = 0;
+  reg signed [25:0] ws_l_g = 0, ws_r_g = 0;
 `endif
 `ifdef M4_HAS_ARCADE
   reg signed [25:0] ym_l_g, ym_r_g, pcm_l_g, pcm_r_g, adpcm_l_g, adpcm_r_g;
@@ -2556,6 +2601,8 @@ module chipbox #(
     huc_l_g <= (hucl_hp * g_huc) >>> 6;
     huc_r_g <= (hucr_hp * g_huc) >>> 6;
     upd_g <= (upd_wide * g_upd) >>> 6;
+    ws_l_g <= (ws_hp_l * g_ws) >>> 6;
+    ws_r_g <= (ws_hp_r * g_ws) >>> 6;
 `endif
 `ifdef M4_HAS_ARCADE
     okim_g <= (okim_wide * g_okim) >>> 6;
@@ -2568,8 +2615,8 @@ module chipbox #(
   // дальше по подотсчёту идут усреднение, насыщение, фильтры и сведение,
   // и всё это одной цепочкой от регистров гейнов до выхода давало 20 нс
   // при периоде 17.5. Задержка в один такт (17 нс) на 48 кГц незаметна.
-  wire signed [25:0] mix_l_c = ym_l_g + ay_g + pcm_l_g + adpcm_l_g + apu_g + fds_g + pwm_l_g + rf5c_l_g + gbl_g + sid_g + opl_l_g + fm_l_g + sn_l_g + scc_g + huc_l_g + upd_g + okim_g + k060_l_g;
-  wire signed [25:0] mix_r_c = ym_r_g + ay_g + pcm_r_g + adpcm_r_g + apu_g + fds_g + pwm_r_g + rf5c_r_g + gbr_g + sid_g + opl_r_g + fm_r_g + sn_r_g + scc_g + huc_r_g + upd_g + okim_g + k060_r_g;
+  wire signed [25:0] mix_l_c = ym_l_g + ay_g + pcm_l_g + adpcm_l_g + apu_g + fds_g + pwm_l_g + rf5c_l_g + gbl_g + sid_g + opl_l_g + fm_l_g + sn_l_g + scc_g + huc_l_g + upd_g + ws_l_g + okim_g + k060_l_g;
+  wire signed [25:0] mix_r_c = ym_r_g + ay_g + pcm_r_g + adpcm_r_g + apu_g + fds_g + pwm_r_g + rf5c_r_g + gbr_g + sid_g + opl_r_g + fm_r_g + sn_r_g + scc_g + huc_r_g + upd_g + ws_r_g + okim_g + k060_r_g;
   reg signed [25:0] mix_l = 0, mix_r = 0;
   always @(posedge clk) begin
     mix_l <= mix_l_c;
@@ -2777,6 +2824,10 @@ module chipbox #(
         hucl_hp_y <= 0;
         hucr_hp_x <= huc_right;
         hucr_hp_y <= 0;
+        ws_hp_x_l <= {ws_l[15], ws_l};
+        ws_hp_y_l <= 0;
+        ws_hp_x_r <= {ws_r[15], ws_r};
+        ws_hp_y_r <= 0;
 `endif
       end else begin
       ay_hp_y <= (ay_wide - ay_hp_x) + (ay_hp_y - hp_leak(ay_hp_y));
@@ -2798,6 +2849,10 @@ module chipbox #(
       hucl_hp_x <= huc_left;
       hucr_hp_y <= (huc_right - hucr_hp_x) + (hucr_hp_y - hp_leak(hucr_hp_y));
       hucr_hp_x <= huc_right;
+      ws_hp_y_l <= ({ws_l[15], ws_l} - ws_hp_x_l) + (ws_hp_y_l - hp_leak(ws_hp_y_l));
+      ws_hp_x_l <= {ws_l[15], ws_l};
+      ws_hp_y_r <= ({ws_r[15], ws_r} - ws_hp_x_r) + (ws_hp_y_r - hp_leak(ws_hp_y_r));
+      ws_hp_x_r <= {ws_r[15], ws_r};
 `endif
       end
       // Первый подотсчёт только запоминается, на втором выдаётся среднее.
@@ -2936,6 +2991,8 @@ module chipbox #(
   localparam EXT_OPLL = 4'hA; // регистр OPLL (YM2413/VRC7) -> транслятор в OPL2
   localparam EXT_PWM  = 4'hB; // PWM Sega 32X: [14:12] регистр, [11:0] значение
   localparam EXT_UPD  = 4'hC; // NEC uPD7759: [9:8] регистр, [7:0] значение
+  localparam EXT_WS   = 4'hD; // WonderSwan: регистр с базой 0x80
+  localparam EXT_WS_MEM = 4'hE; // WonderSwan RAM: [23:8] адрес, [7:0] байт
 
   localparam S_IDLE = 4'd0;
   localparam S_DECODE = 4'd1;
@@ -3017,6 +3074,8 @@ module chipbox #(
     fds_wr <= 0;
     pwm_wr <= 0;
     rf5c_wr <= 0;
+    ws_reg_wr <= 0;
+    ws_mem_wr <= 0;
     opll_wr_seq <= 0;
     opll_ack <= 0;
 `endif
@@ -3045,6 +3104,8 @@ module chipbox #(
       upd_reset_n <= 1;
       upd_start <= 0;
       upd_wrn <= 1;
+      ws_reg_wr <= 0;
+      ws_mem_wr <= 0;
 `endif
 `ifdef M4_HAS_ARCADE
       okim_wrn <= 1;
@@ -3239,6 +3300,16 @@ module chipbox #(
                   // канал почти всегда занят, и байты молча терялись.
                   rf5c_ram_data <= fifo_q[7:0];
                   state <= S_RF5CRAM;
+                end
+                EXT_WS: begin
+                  ws_reg_addr <= 8'h80 | fifo_q[15:8];
+                  ws_reg_data <= fifo_q[7:0];
+                  ws_reg_wr <= 1;
+                end
+                EXT_WS_MEM: begin
+                  ws_mem_addr <= fifo_q[23:8];
+                  ws_mem_data <= fifo_q[7:0];
+                  ws_mem_wr <= 1;
                 end
                 EXT_UPD: begin
                   case (fifo_q[9:8])
