@@ -274,7 +274,8 @@ module wonderswan_sound (
   wire signed [8:0] sound_l[0:3];
   wire signed [8:0] sound_r[0:3];
 
-  reg [15:0] wave_ram[0:8191];
+  (* ramstyle = "M10K, no_rw_check" *) reg [7:0] wave_ram_lo[0:8191];
+  (* ramstyle = "M10K, no_rw_check" *) reg [7:0] wave_ram_hi[0:8191];
   wire [15:0] ram_addr = {2'b0, wave_base, channel_rr, sample_pos[channel_rr][4:2], 1'b0};
   reg [15:0] ram_data = 0;
   reg ram_valid = 0;
@@ -301,11 +302,18 @@ module wonderswan_sound (
     end
   end
 
+  always @(posedge clk) begin
+    ram_data <= {wave_ram_hi[ram_addr[13:1]], wave_ram_lo[ram_addr[13:1]]};
+    if (mem_wr) begin
+      if (mem_addr[0]) wave_ram_hi[mem_addr[13:1]] <= mem_data;
+      else wave_ram_lo[mem_addr[13:1]] <= mem_data;
+    end
+  end
+
   // Номер канала и ниббл проходят через тот же такт задержки, что и RAM.
   // channel_valid удерживается до приёма каналом на его clock-enable.
   always @(posedge clk) begin
     if (reset) begin
-      ram_data <= 0;
       ram_valid <= 0;
       channel_rr <= 0;
       channel_rr_data <= 0;
@@ -317,15 +325,10 @@ module wonderswan_sound (
       end
     end else begin
       ram_valid <= 1;
-      ram_data <= wave_ram[ram_addr[13:1]];
       channel_rr <= channel_rr + 1'b1;
       channel_rr_data <= channel_rr;
       sample_nibble_data <= sample_pos[channel_rr][1:0];
       sample_read[channel_rr] <= sample_request[channel_rr];
-      if (mem_wr) begin
-        if (mem_addr[0]) wave_ram[mem_addr[13:1]][15:8] <= mem_data;
-        else wave_ram[mem_addr[13:1]][7:0] <= mem_data;
-      end
       for (i = 0; i < 4; i = i + 1) begin
         if (!sample_request[i]) begin
           sample_read[i] <= 0;
