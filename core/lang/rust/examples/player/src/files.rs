@@ -374,6 +374,10 @@ pub fn read_slot_part(slot_id: u32, offset: u32, len: u32, addr: u32) -> bool {
     wait_op()
 }
 
+pub fn measured_open_size(slot_id: u32) -> Option<u32> {
+    probe_open_size(slot_id)
+}
+
 /// APF не обязан присылать 008A после core-initiated openfile. В этом случае
 /// не используем возможно устаревшую datatable: не больше 24 коротких чтений
 /// находят точную длину в пределах поддерживаемых 7 МБ. Код 2 — ожидаемый EOF.

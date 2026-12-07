@@ -2330,7 +2330,7 @@ fn main() -> ! {
             push_code(&mut msg, p_own);
             error_wait4("error", &msg, files::head(&path, 56), &l3, &l4)
         } else {
-            let fsize = files::take_open_size()
+            let mut fsize = files::take_open_size()
                 .or_else(|| {
                     if path == own_path {
                         files::last_update_size(files::slot())
@@ -2339,6 +2339,12 @@ fn main() -> ! {
                     }
                 })
                 .unwrap_or_else(|| File::size(files::slot()));
+            if fsize > STAGE_MAX {
+                // 008A/datatable изредка дают размер не этого файла. Сначала
+                // измеряем текущий слот напрямую, а не отказываемся играть.
+                println!("size {fsize}: проверяю через EOF");
+                fsize = files::measured_open_size(files::slot()).unwrap_or(fsize);
+            }
             if fsize == 0 || fsize == 0xFFFF_FFFF {
                 error_wait("error", "empty file")
             } else if fsize > STAGE_MAX {
