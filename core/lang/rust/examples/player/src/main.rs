@@ -2339,6 +2339,7 @@ fn main() -> ! {
                     }
                 })
                 .unwrap_or_else(|| File::size(files::slot()));
+            let reported_size = fsize;
             if fsize > STAGE_MAX {
                 // 008A/datatable изредка дают размер не этого файла. Сначала
                 // измеряем текущий слот напрямую, а не отказываемся играть.
@@ -2348,8 +2349,16 @@ fn main() -> ! {
             if fsize == 0 || fsize == 0xFFFF_FFFF {
                 error_wait("error", "empty file")
             } else if fsize > STAGE_MAX {
-                // Честнее сказать, чем играть обрезанный файл.
-                error_wait("error", "file too large (over 7M)")
+                let actual = files::slot_path();
+                let msg = alloc::format!("size {reported_size}>{fsize} s{}", files::slot());
+                let got = alloc::format!("got: {}", files::head(&actual, 48));
+                let want = alloc::format!("want: {}", files::head(&path, 48));
+                let state = alloc::format!(
+                    "dat:{:x} upd:{:x}",
+                    File::size(files::slot()),
+                    crate::chipbox_read(0x21),
+                );
+                error_wait4("error", &msg, &got, &want, &state)
             } else {
                 let data = load_slot(fsize);
                 let read_failed = data.is_empty() && fsize != 0;
