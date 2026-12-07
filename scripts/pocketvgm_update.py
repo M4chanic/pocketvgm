@@ -28,6 +28,7 @@ import zipfile
 
 REPO = "M4chanic/pocketvgm"
 API = "https://api.github.com/repos/" + REPO
+DEFAULT_CHANNEL = "stable"
 ROOT = os.path.dirname(os.path.abspath(__file__))
 TOKEN_FILES = (os.path.join(ROOT, "pocketvgm_token.txt"),
                os.path.join(ROOT, "m4pocket_token.txt"))     # old name
@@ -274,7 +275,7 @@ def main():
     ap.add_argument("--force", action="store_true",
                     help="reinstall even if the version matches")
     ap.add_argument("--tag", help="specific release (vX.Y.Z) instead of the latest")
-    ap.add_argument("--channel", choices=("stable", "dev"), default="stable",
+    ap.add_argument("--channel", choices=("stable", "dev"), default=DEFAULT_CHANNEL,
                     help="latest stable release (default) or newest prerelease")
     ap.add_argument("--insecure", action="store_true",
                     help="skip TLS certificate verification (when macOS CAs are not set up)")

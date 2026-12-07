@@ -63,6 +63,8 @@ def main():
     ap.add_argument("version", help="версия, например 0.2.1")
     ap.add_argument("--run", help="id прогона CI; по умолчанию последний удачный")
     ap.add_argument("--out", default=None, help="куда складывать (по умолчанию временный каталог)")
+    ap.add_argument("--prerelease", action="store_true",
+                    help="апдейтер в пакете по умолчанию выбирает dev-релизы")
     a = ap.parse_args()
 
     if a.run:
@@ -97,6 +99,12 @@ def main():
     shutil.copytree(ROOT / "Demo", common / "Demo")
     upd = dist / "pocketvgm"
     shutil.copy(ROOT / "scripts" / "pocketvgm_update.py", upd)
+    if a.prerelease:
+        text = upd.read_text()
+        marker = 'DEFAULT_CHANNEL = "stable"'
+        if text.count(marker) != 1:
+            sys.exit("не удалось задать dev-канал апдейтеру")
+        upd.write_text(text.replace(marker, 'DEFAULT_CHANNEL = "dev"'))
     upd.chmod(0o755)
 
     # Версия плеера — та, что видна на титульном экране. Её легко
