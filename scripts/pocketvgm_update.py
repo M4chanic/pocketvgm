@@ -12,7 +12,8 @@ GITHUB_TOKEN environment variable, or a pocketvgm_token.txt file next to the
 script) it is used, which helps against GitHub API rate limits.
 
 Options: --force — reinstall even if the version matches;
-         --tag vX.Y.Z — install a specific release instead of the latest.
+         --tag vX.Y.Z — install a specific release instead of the latest;
+         --channel stable|dev — latest stable release (default) or prerelease.
 """
 
 import argparse
@@ -94,10 +95,20 @@ def get_token():
     return None, None
 
 
-def pick_release(token, tag):
-    url = API + ("/releases/tags/" + tag if tag else "/releases/latest")
-    with http_get(url, token, "application/vnd.github+json") as r:
-        rel = json.load(r)
+def pick_release(token, tag, channel="stable"):
+    if tag:
+        with http_get(API + "/releases/tags/" + tag, token, "application/vnd.github+json") as r:
+            rel = json.load(r)
+    elif channel == "dev":
+        with http_get(API + "/releases?per_page=30", token, "application/vnd.github+json") as r:
+            releases = json.load(r)
+        rel = next((r for r in releases
+                    if r.get("prerelease") and not r.get("draft")), None)
+        if rel is None:
+            raise SystemExit("No prerelease found")
+    else:
+        with http_get(API + "/releases/latest", token, "application/vnd.github+json") as r:
+            rel = json.load(r)
     assets = [a for a in rel.get("assets", []) if a["name"].endswith(".zip")]
     if not assets:
         raise SystemExit("Release %s has no zip asset" % rel.get("tag_name"))
@@ -263,6 +274,8 @@ def main():
     ap.add_argument("--force", action="store_true",
                     help="reinstall even if the version matches")
     ap.add_argument("--tag", help="specific release (vX.Y.Z) instead of the latest")
+    ap.add_argument("--channel", choices=("stable", "dev"), default="stable",
+                    help="latest stable release (default) or newest prerelease")
     ap.add_argument("--insecure", action="store_true",
                     help="skip TLS certificate verification (when macOS CAs are not set up)")
     ap.add_argument("--index", action="store_true",
@@ -286,7 +299,7 @@ def main():
         print("Token: %s...%s (%s)" % (token[:8], token[-4:], source))
 
     try:
-        tag, asset = pick_release(token, args.tag)
+        tag, asset = pick_release(token, args.tag, args.channel)
     except urllib.error.URLError as e:
         if "CERTIFICATE_VERIFY_FAILED" in str(e):
             raise SystemExit(
