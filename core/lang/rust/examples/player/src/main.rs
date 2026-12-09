@@ -2344,33 +2344,24 @@ fn main() -> ! {
             } else if fsize > STAGE_MAX {
                 error_wait("error", "file too large (over 7M)")
             } else {
-                let data = load_slot(fsize);
-                let read_failed = data.is_empty() && fsize != 0;
-                // openfile у APF «успешен» и для НЕСУЩЕСТВУЮЩЕГО пути: код
-                // результата нулевой, а слот сохраняет прежнее содержимое.
-                // Тогда плеер брался играть сам плейлист и говорил
-                // «unknown format», что уводит в сторону — искать надо не
-                // формат трека, а почему не разрешился путь.
-                //
-                // Отличить можно прямо здесь: если в буфере лежит тот же
-                // текст, что мы уже разобрали как m3u, значит трек не
-                // открылся. Сравниваем начало — этого хватает, полное
-                // сравнение стоило бы лишнего прохода по мегабайтам.
-                let stale = m3u_head_valid
-                    && data.len() >= m3u_head.len()
-                    && data[..m3u_head.len()] == m3u_head;
-                if read_failed {
-                    error_wait("error", "file read err")
-                } else if stale {
-                    // Начало пути, а не хвост: хвост — это имя из m3u,
-                    // оно и так известно, а спорное место — префикс,
-                    // который APF ждёт в виде «/Assets/платформа/...».
-                    // Слот тоже на экран: расширения разнесены по трём.
-                    let mut msg = String::from("track not found s");
-                    msg.push((b'0' + (files::slot() % 10) as u8) as char);
-                    error_wait2("m3u", &msg, files::head(&path, 56))
-                } else {
-                    dispatch(data, &pl)
+                match load_validated(&path, fsize) {
+                    Ok(data) => {
+                        let stale = m3u_head_valid
+                            && data.len() >= m3u_head.len()
+                            && data[..m3u_head.len()] == m3u_head;
+                        if stale {
+                            let mut msg = String::from("track not found s");
+                            msg.push((b'0' + (files::slot() % 10) as u8) as char);
+                            error_wait2("m3u", &msg, files::head(&path, 56))
+                        } else {
+                            dispatch(data, &pl)
+                        }
+                    }
+                    Err(e) => {
+                        let mut msg = String::from("file read err ");
+                        push_code(&mut msg, e);
+                        error_wait("error", &msg)
+                    }
                 }
             }
         };
@@ -2448,6 +2439,75 @@ fn load_slot(size: u32) -> &'static [u8] {
     LOAD_MS.store(ticks_ms(t0), core::sync::atomic::Ordering::Relaxed);
     DEC_MS.store(0, core::sync::atomic::Ordering::Relaxed);
     unsafe { core::slice::from_raw_parts(STAGE_BASE as *const u8, size as usize) }
+}
+
+fn fnv1a32(data: &[u8]) -> u32 {
+    let mut h = 0x811c_9dc5u32;
+    for &b in data {
+        h = (h ^ b as u32).wrapping_mul(0x0100_0193);
+    }
+    h
+}
+
+fn content_plausible(path: &str, d: &[u8]) -> bool {
+    if d.len() < 8 {
+        return false;
+    }
+    if &d[0..4] == b"Vgm " {
+        let eof = u32::from_le_bytes([d[4], d[5], d[6], d[7]]);
+        return eof == 0 || eof + 4 == d.len() as u32;
+    }
+    if d[0] == 0x1F && d[1] == 0x8B {
+        let n = d.len();
+        let isize_le = u32::from_le_bytes([d[n - 4], d[n - 3], d[n - 2], d[n - 1]]);
+        return isize_le <= 28 * 1024 * 1024;
+    }
+    if d.len() >= 5 && &d[0..5] == b"NESM\x1A" {
+        return true;
+    }
+    if &d[0..3] == b"GBS" && d[3] == 1 {
+        return true;
+    }
+    if &d[0..4] == b"PSID" || &d[0..4] == b"RSID" {
+        return true;
+    }
+    if &d[0..4] == b"MThd" || &d[0..4] == b"GYMX" {
+        return true;
+    }
+    files::has_ext(path, ".gym")
+}
+
+/// После openfile новый размер может соседствовать со старым содержимым,
+/// а запись в staging — продолжаться после completion. Не отдаём такой
+/// буфер декомпрессору: проверяем формат и стабильность хэша, при сбое
+/// заново открываем трек не более трёх раз.
+fn load_validated(path: &str, mut size: u32) -> Result<&'static [u8], u32> {
+    for attempt in 1..=3u32 {
+        if attempt > 1 {
+            if !files::open(path) {
+                return Err(files::last_err());
+            }
+            size = files::take_open_size().unwrap_or_else(|| File::size(files::slot()));
+            if size == 0 || size == 0xFFFF_FFFF || size > STAGE_MAX {
+                return Err(98);
+            }
+        }
+        let data = load_slot(size);
+        if data.is_empty() {
+            return Err(files::last_err());
+        }
+        if content_plausible(path, data) {
+            let first = fnv1a32(data);
+            let t0 = chipbox_read(0x18);
+            while ticks_ms(t0) < 20 {
+                core::hint::spin_loop();
+            }
+            if first == fnv1a32(data) {
+                return Ok(data);
+            }
+        }
+    }
+    Err(98)
 }
 
 /// Определение формата по магии и запуск
