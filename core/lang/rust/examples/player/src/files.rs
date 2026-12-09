@@ -98,6 +98,7 @@ pub fn slot_path() -> String {
         core::ptr::write_bytes(STRUCT_BUF as *mut u8, 0, 264);
         p.APF_BRIDGE.slot_id.write(|w| w.bits(slot()));
         p.APF_BRIDGE.ram_data_address.write(|w| w.bits(STRUCT_BUF));
+        let _ = p.APF_BRIDGE.status.read().bits();
         p.APF_BRIDGE.request_getfile.write(|w| w.bits(1));
     }
     if !wait_op() {
@@ -336,6 +337,9 @@ fn open_as(path: &str) -> bool {
         core::ptr::copy_nonoverlapping(path.as_ptr(), STRUCT_BUF as *mut u8, path.len());
         p.APF_BRIDGE.slot_id.write(|w| w.bits(slot()));
         p.APF_BRIDGE.ram_data_address.write(|w| w.bits(STRUCT_BUF));
+        // status сбрасывается чтением: позднее completion прошлой команды
+        // не должно завершить эту до её фактического выполнения.
+        let _ = p.APF_BRIDGE.status.read().bits();
         p.APF_BRIDGE.request_openfile.write(|w| w.bits(1));
     }
     // Ответ APF — код результата, и только он. В 0.2.7 здесь стояла
@@ -364,6 +368,7 @@ pub fn read_slot_part(slot_id: u32, offset: u32, len: u32, addr: u32) -> bool {
         p.APF_BRIDGE.data_offset.write(|w| w.bits(offset));
         p.APF_BRIDGE.transfer_length.write(|w| w.bits(len));
         p.APF_BRIDGE.ram_data_address.write(|w| w.bits(addr));
+        let _ = p.APF_BRIDGE.status.read().bits();
         p.APF_BRIDGE.request_read.write(|w| w.bits(1));
     }
     wait_op()
