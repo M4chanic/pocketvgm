@@ -25,7 +25,7 @@ static LAST_ERR: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::
 /// иначе на повторе в буфер попадёт база вместо музыки.
 static SLOT_DIRTY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
-/// Размер, подтверждённый 008A или прямым измерением после последнего openfile.
+/// Размер, подтверждённый 008A или datatable после последнего openfile.
 static LAST_OPEN_SIZE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 static LAST_OPEN_VALID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
@@ -172,25 +172,20 @@ pub fn open(path: &str) -> bool {
     READS_USER.store(c1.wrapping_sub(c0) & 0xFFFF, core::sync::atomic::Ordering::Relaxed);
     if ok {
         let size = if wait_slot_update(u0, user_slot) {
-            Some(crate::chipbox_read(0x21))
+            crate::chipbox_read(0x21)
         } else {
-            probe_open_size(user_slot)
+            litex_openfpga::File::size(user_slot)
         };
-        if let Some(size) = size {
-            set_open_size(size);
-            return true;
-        }
-        return false;
+        set_open_size(size);
+        return true;
     }
     USER_SLOT_ERR.store(last_err(), core::sync::atomic::Ordering::Relaxed);
     set_slot(OPEN_SLOT);
     let ok = open_as(path);
     READS_OPEN.store(bridge_reads().wrapping_sub(c1) & 0xFFFF, core::sync::atomic::Ordering::Relaxed);
     if ok {
-        if let Some(size) = probe_open_size(OPEN_SLOT) {
-            set_open_size(size);
-            return true;
-        }
+        set_open_size(litex_openfpga::File::size(OPEN_SLOT));
+        return true;
     }
     set_slot(user_slot);
     false
@@ -372,41 +367,6 @@ pub fn read_slot_part(slot_id: u32, offset: u32, len: u32, addr: u32) -> bool {
         p.APF_BRIDGE.request_read.write(|w| w.bits(1));
     }
     wait_op()
-}
-
-pub fn measured_open_size(slot_id: u32) -> Option<u32> {
-    probe_open_size(slot_id)
-}
-
-/// APF не обязан присылать 008A после core-initiated openfile. В этом случае
-/// не используем возможно устаревшую datatable: не больше 24 коротких чтений
-/// находят точную длину в пределах поддерживаемых 7 МБ. Код 2 — ожидаемый EOF.
-fn probe_open_size(slot_id: u32) -> Option<u32> {
-    fn past_eof(slot_id: u32, offset: u32) -> Option<bool> {
-        if read_slot_part(slot_id, offset, 1, crate::STAGE_BASE) {
-            Some(false)
-        } else if last_err() == 2 {
-            Some(true)
-        } else {
-            None
-        }
-    }
-
-    let mut good = 0u32;
-    let mut bad = crate::STAGE_MAX + 1;
-    while good + 1 < bad {
-        let mid = good + (bad - good) / 2;
-        if past_eof(slot_id, mid - 1)? {
-            bad = mid;
-        } else {
-            good = mid;
-        }
-    }
-    if good == crate::STAGE_MAX && !past_eof(slot_id, crate::STAGE_MAX)? {
-        good += 1;
-    }
-    LAST_ERR.store(0, core::sync::atomic::Ordering::Relaxed);
-    Some(good)
 }
 
 /// Расширение пути без срезов строки: `path[len-4..]` падает, если путь

@@ -9,8 +9,8 @@
       "description": "Chiptune jukebox for consoles and home computers",
       "author": "M4chanic",
       "url": "https://github.com/M4chanic/pocketvgm",
-      "version": "0.2.45",
-      "date_release": "2026-12-08"
+      "version": "0.2.46",
+      "date_release": "2026-12-10"
     },
     "framework": {
       "target_product": "Analogue Pocket",
