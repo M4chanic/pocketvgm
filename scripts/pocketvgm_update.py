@@ -11,9 +11,12 @@ The repository is public — no token needed. If one is provided (GH_TOKEN /
 GITHUB_TOKEN environment variable, or a pocketvgm_token.txt file next to the
 script) it is used, which helps against GitHub API rate limits.
 
+Run without arguments for the pupdate-style interactive menu.
 Options: --force — reinstall even if the version matches;
          --tag vX.Y.Z — install a specific release instead of the latest;
-         --channel stable|dev — latest stable release (default) or prerelease.
+         --channel stable|dev — latest stable release or prerelease;
+         --index — only rebuild the music index;
+         --no-index — update the core without rebuilding the index.
 """
 
 import argparse
@@ -34,6 +37,7 @@ TOKEN_FILES = (os.path.join(ROOT, "pocketvgm_token.txt"),
                os.path.join(ROOT, "m4pocket_token.txt"))     # old name
 VERSION_FILE = os.path.join(ROOT, ".pocketvgm_version")
 OLD_VERSION_FILE = os.path.join(ROOT, ".m4pocket_version")   # old name
+SETTINGS_FILE = os.path.join(ROOT, ".pocketvgm_settings.json")
 
 
 class _StripAuthRedirect(urllib.request.HTTPRedirectHandler):
@@ -124,6 +128,28 @@ def installed_version():
         except OSError:
             continue
     return None
+
+
+def load_settings():
+    settings = {"channel": DEFAULT_CHANNEL, "insecure": False}
+    try:
+        with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
+            saved = json.load(f)
+        if saved.get("channel") in ("stable", "dev"):
+            settings["channel"] = saved["channel"]
+        settings["insecure"] = bool(saved.get("insecure", False))
+    except (OSError, ValueError, TypeError):
+        pass
+    return settings
+
+
+def save_settings(settings):
+    try:
+        with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
+            json.dump(settings, f, indent=2)
+            f.write("\n")
+    except OSError as e:
+        print("Warning: cannot save settings: %s" % e)
 
 
 def download(asset, token):
@@ -268,48 +294,14 @@ def make_index(quiet=False):
     return len(lines)
 
 
-def main():
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(errors="replace")
-    ap = argparse.ArgumentParser(description="Update the PocketVGM core on the SD card")
-    ap.add_argument("--force", action="store_true",
-                    help="reinstall even if the version matches")
-    ap.add_argument("--tag", help="specific release (vX.Y.Z) instead of the latest")
-    ap.add_argument("--channel", choices=("stable", "dev"), default=DEFAULT_CHANNEL,
-                    help="latest stable release (default) or newest prerelease")
-    ap.add_argument("--insecure", action="store_true",
-                    help="skip TLS certificate verification (when macOS CAs are not set up)")
-    ap.add_argument("--index", action="store_true",
-                    help="only rebuild the music index, do not update")
-    ap.add_argument("--playlists", action="store_true",
-                    help="write playlist.m3u into music folders instead (the old way)")
-    args = ap.parse_args()
-    if args.index:
-        n = make_index()
-        print("Index written: %d tunes" % n if n else "No music found under %s" % MUSIC_DIR)
-        return
-    if args.playlists:
-        n = make_playlists()
-        print("Playlists written: %d" % n if n else
-              "Nothing to do: every folder already has a playlist or one tune.")
-        return
-    set_opener(args.insecure)
-
+def update_core(channel, tag=None, force=False, insecure=False, rebuild_index=False):
+    set_opener(insecure)
     token, source = get_token()
     if token:
         print("Token: %s...%s (%s)" % (token[:8], token[-4:], source))
 
     try:
-        tag, asset = pick_release(token, args.tag, args.channel)
-    except urllib.error.URLError as e:
-        if "CERTIFICATE_VERIFY_FAILED" in str(e):
-            raise SystemExit(
-                "Python TLS certificates are not set up (typical for the "
-                "python.org build on macOS).\nOptions:\n"
-                "  1) run: /Applications/Python*/Install Certificates.command\n"
-                "  2) pip3 install certifi\n"
-                "  3) retry with --insecure (no certificate verification)")
-        raise
+        tag, asset = pick_release(token, tag, channel)
     except urllib.error.HTTPError as e:
         if e.code == 401:
             raise SystemExit("GitHub replied 401: the token is invalid "
@@ -321,28 +313,194 @@ def main():
         if e.code == 404:
             raise SystemExit("GitHub replied 404 — release/repository not found.")
         raise
+    except urllib.error.URLError as e:
+        if "CERTIFICATE_VERIFY_FAILED" in str(e):
+            raise SystemExit(
+                "Python TLS certificates are not set up (typical for the "
+                "python.org build on macOS).\nOptions:\n"
+                "  1) run: /Applications/Python*/Install Certificates.command\n"
+                "  2) pip3 install certifi\n"
+                "  3) retry with --insecure (no certificate verification)")
+        raise
 
     cur = installed_version()
     print("Installed: %s, available: %s" % (cur or "nothing", tag))
-    if cur == tag and not args.force:
-        print("Already up to date. Use --force to reinstall.")
-        return
+    updated = False
+    if cur == tag and not force:
+        print("Core is already up to date.")
+    else:
+        n = extract(download(asset, token))
+        with open(VERSION_FILE, "w", encoding="utf-8") as f:
+            f.write(tag + "\n")
+        try:
+            os.remove(OLD_VERSION_FILE)
+        except OSError:
+            pass
+        migrate_old_core()
+        updated = True
+        print("Core installed: %s, files extracted: %d, card: %s" % (tag, n, ROOT))
 
-    n = extract(download(asset, token))
-    with open(VERSION_FILE, "w", encoding="utf-8") as f:
-        f.write(tag + "\n")
-    try:
-        os.remove(OLD_VERSION_FILE)
-    except OSError:
-        pass
-    migrate_old_core()
-    made = make_index()
-    print("Done: %s, files extracted: %d, card: %s" % (tag, n, ROOT))
+    made = make_index() if rebuild_index else 0
     if made:
         print("Index written: %d tunes — open any tune and D-pad left/right "
               "walks its folder." % made)
     print("Insert the SD card into the Pocket — core M4chanic.PocketVGM, "
           "music in Assets/pocketvgm/common.")
+    return updated
+
+
+def choose(options):
+    for i, label in enumerate(options, 1):
+        print("  %d. %s" % (i, label))
+    while True:
+        ans = input("Select [0=back]: ").strip()
+        if ans == "0":
+            return 0
+        try:
+            choice = int(ans)
+            if 1 <= choice <= len(options):
+                return choice
+        except ValueError:
+            pass
+        print("Enter a number from 1 to %d, or 0 to go back." % len(options))
+
+
+def pause():
+    input("\nPress Enter to return to the menu...")
+
+
+def menu_action(action):
+    try:
+        action()
+    except SystemExit as e:
+        if e.code:
+            print("Error: %s" % e.code)
+    except (urllib.error.URLError, OSError) as e:
+        print("Error: %s" % e)
+    pause()
+
+
+def maintenance_menu(settings):
+    while True:
+        print("\nPocket Maintenance")
+        choice = choose([
+            "Reinstall Core (force, even if the version matches)",
+            "Install Specific Release",
+            "Write Legacy playlist.m3u Files",
+            "Go Back",
+        ])
+        if choice == 1:
+            menu_action(lambda: update_core(settings["channel"], force=True,
+                                            insecure=settings["insecure"]))
+        elif choice == 2:
+            tag = input("Release tag (for example v0.2.51, empty=cancel): ").strip()
+            if tag:
+                if not tag.startswith("v"):
+                    tag = "v" + tag
+                menu_action(lambda: update_core(settings["channel"], tag=tag, force=True,
+                                                insecure=settings["insecure"]))
+        elif choice == 3:
+            n = make_playlists()
+            print("Playlists written: %d" % n if n else
+                  "Nothing to do: every folder already has a playlist or one tune.")
+            pause()
+        else:
+            return
+
+
+def settings_menu(settings):
+    while True:
+        print("\nSettings")
+        choice = choose([
+            "Release Channel: %s" % settings["channel"],
+            "TLS Certificate Verification: %s" %
+                ("off (insecure)" if settings["insecure"] else "on"),
+            "Go Back",
+        ])
+        if choice == 1:
+            settings["channel"] = "dev" if settings["channel"] == "stable" else "stable"
+            save_settings(settings)
+            print("Channel saved: %s" % settings["channel"])
+        elif choice == 2:
+            settings["insecure"] = not settings["insecure"]
+            save_settings(settings)
+            if settings["insecure"]:
+                print("Warning: TLS certificate verification is disabled.")
+            else:
+                print("TLS certificate verification is enabled.")
+        else:
+            return
+
+
+def interactive_menu(settings):
+    try:
+        while True:
+            print("\nPocketVGM Updater")
+            print("  Installed: %s | Channel: %s | Card: %s" %
+                  (installed_version() or "nothing", settings["channel"], ROOT))
+            choice = choose([
+                "Update All (core + music index)",
+                "Update Core",
+                "Rebuild Music Index",
+                "Pocket Maintenance",
+                "Settings",
+                "Exit",
+            ])
+            if choice == 1:
+                menu_action(lambda: update_core(settings["channel"], rebuild_index=True,
+                                                insecure=settings["insecure"]))
+            elif choice == 2:
+                menu_action(lambda: update_core(settings["channel"],
+                                                insecure=settings["insecure"]))
+            elif choice == 3:
+                n = make_index()
+                print("Index written: %d tunes" % n if n else
+                      "No music found under %s" % MUSIC_DIR)
+                pause()
+            elif choice == 4:
+                maintenance_menu(settings)
+            elif choice == 5:
+                settings_menu(settings)
+            else:
+                return
+    except (EOFError, KeyboardInterrupt):
+        print("\nExit.")
+
+
+def main():
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")
+    ap = argparse.ArgumentParser(description="Update the PocketVGM core on the SD card")
+    ap.add_argument("--force", action="store_true",
+                    help="reinstall even if the version matches")
+    ap.add_argument("--tag", help="specific release (vX.Y.Z) instead of the latest")
+    ap.add_argument("--channel", choices=("stable", "dev"), default=None,
+                    help="override the saved stable/dev release channel")
+    ap.add_argument("--insecure", action="store_true",
+                    help="skip TLS certificate verification (when macOS CAs are not set up)")
+    ap.add_argument("--index", action="store_true",
+                    help="only rebuild the music index, do not update")
+    ap.add_argument("--no-index", action="store_true",
+                    help="update the core without rebuilding the music index")
+    ap.add_argument("--playlists", action="store_true",
+                    help="write playlist.m3u into music folders instead (the old way)")
+    args = ap.parse_args()
+    settings = load_settings()
+    if len(sys.argv) == 1:
+        interactive_menu(settings)
+        return
+    if args.index:
+        n = make_index()
+        print("Index written: %d tunes" % n if n else "No music found under %s" % MUSIC_DIR)
+        return
+    if args.playlists:
+        n = make_playlists()
+        print("Playlists written: %d" % n if n else
+              "Nothing to do: every folder already has a playlist or one tune.")
+        return
+    update_core(args.channel or settings["channel"], tag=args.tag, force=args.force,
+                insecure=args.insecure or settings["insecure"],
+                rebuild_index=not args.no_index)
 
 
 if __name__ == "__main__":
