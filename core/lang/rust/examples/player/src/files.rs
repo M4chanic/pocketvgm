@@ -163,6 +163,25 @@ pub fn user_slot_err() -> u32 {
 /// служебный. Удачный слот остаётся активным: из него дальше читает
 /// load_slot. Коды обеих попыток видны на экране ошибки.
 pub fn open(path: &str) -> bool {
+    for attempt in 0..3u32 {
+        if open_once(path) {
+            return true;
+        }
+        if last_err() != 4 || attempt == 2 {
+            break;
+        }
+        // На старте APF иногда отвечает 4 даже на путь, который сразу
+        // после этого открывается нормально. Другие коды не повторяем:
+        // отсутствующий index/m3u не должен добавлять паузы в запуск.
+        let t0 = crate::chipbox_read(0x18);
+        while crate::chipbox_read(0x18).wrapping_sub(t0) < 2_205 {
+            core::hint::spin_loop();
+        }
+    }
+    false
+}
+
+fn open_once(path: &str) -> bool {
     LAST_OPEN_VALID.store(false, core::sync::atomic::Ordering::Relaxed);
     let c0 = bridge_reads();
     let user_slot = USER_SLOT.load(core::sync::atomic::Ordering::Relaxed);
