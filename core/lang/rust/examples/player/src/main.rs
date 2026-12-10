@@ -2359,8 +2359,14 @@ fn main() -> ! {
                     }
                     Err(e) => {
                         let mut msg = String::from("file read err ");
-                        push_code(&mut msg, e);
-                        error_wait("error", &msg)
+                        push_code(&mut msg, e.code);
+                        let sub = alloc::format!(
+                            "sl:{} sz:{} a:{} {}",
+                            e.slot, e.size, e.attempt, e.reason
+                        );
+                        let hashes = alloc::format!("h:{:08x}/{:08x}", e.first, e.second);
+                        let bytes = alloc::format!("hd:{:08x} tl:{:08x}", e.head, e.tail);
+                        error_wait4("error", &msg, &sub, &hashes, &bytes)
                     }
                 }
             }
@@ -2477,37 +2483,84 @@ fn content_plausible(path: &str, d: &[u8]) -> bool {
     files::has_ext(path, ".gym")
 }
 
+struct LoadError {
+    code: u32,
+    attempt: u32,
+    reason: &'static str,
+    slot: u32,
+    size: u32,
+    first: u32,
+    second: u32,
+    head: u32,
+    tail: u32,
+}
+
+impl LoadError {
+    fn new(attempt: u32, size: u32) -> Self {
+        Self {
+            code: 98,
+            attempt,
+            reason: "fmt",
+            slot: files::slot(),
+            size,
+            first: 0,
+            second: 0,
+            head: 0,
+            tail: 0,
+        }
+    }
+}
+
 /// После openfile новый размер может соседствовать со старым содержимым,
 /// а запись в staging — продолжаться после completion. Не отдаём такой
 /// буфер декомпрессору: проверяем формат и стабильность хэша, при сбое
 /// заново открываем трек не более трёх раз.
-fn load_validated(path: &str, mut size: u32) -> Result<&'static [u8], u32> {
+fn load_validated(path: &str, mut size: u32) -> Result<&'static [u8], LoadError> {
+    let mut failure = LoadError::new(0, size);
     for attempt in 1..=3u32 {
+        failure = LoadError::new(attempt, size);
         if attempt > 1 {
             if !files::open(path) {
-                return Err(files::last_err());
+                failure.code = files::last_err();
+                failure.reason = "open";
+                return Err(failure);
             }
             size = files::take_open_size().unwrap_or_else(|| File::size(files::slot()));
+            failure = LoadError::new(attempt, size);
             if size == 0 || size == 0xFFFF_FFFF || size > STAGE_MAX {
-                return Err(98);
+                failure.reason = "size";
+                return Err(failure);
             }
         }
         let data = load_slot(size);
+        failure.slot = files::slot();
         if data.is_empty() {
-            return Err(files::last_err());
+            failure.code = files::last_err();
+            failure.reason = "read";
+            return Err(failure);
         }
-        if content_plausible(path, data) {
-            let first = fnv1a32(data);
-            let t0 = chipbox_read(0x18);
-            while ticks_ms(t0) < 20 {
-                core::hint::spin_loop();
-            }
-            if first == fnv1a32(data) {
-                return Ok(data);
-            }
+        failure.first = fnv1a32(data);
+        failure.second = failure.first;
+        if data.len() < 4 {
+            continue;
         }
+        failure.head = u32::from_be_bytes([data[0], data[1], data[2], data[3]]);
+        let n = data.len();
+        failure.tail = u32::from_be_bytes([data[n - 4], data[n - 3], data[n - 2], data[n - 1]]);
+        if !content_plausible(path, data) {
+            continue;
+        }
+        let t0 = chipbox_read(0x18);
+        while ticks_ms(t0) < 20 {
+            core::hint::spin_loop();
+        }
+        failure.second = fnv1a32(data);
+        if failure.first == failure.second {
+            return Ok(data);
+        }
+        failure.reason = "chg";
     }
-    Err(98)
+    Err(failure)
 }
 
 /// Определение формата по магии и запуск
