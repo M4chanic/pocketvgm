@@ -18,7 +18,7 @@ const STRUCT_BUF: u32 = 0x4170_0000;
 /// Важно для плейлистов: openfile ищет путь В ЭТОМ слоте, поэтому m3u,
 /// ссылающийся на файлы другой группы, открыть их не сможет.
 static SLOT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(1);
-/// Код результата последней файловой операции APF (0 = ok)
+/// Код результата последней файловой операции APF (0 = ok, 63 = локальный таймаут)
 static LAST_ERR: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 /// В слоте лежит уже не тот файл, что открывал плеер: базу длительностей
 /// SID подгружает тот же слот, и после неё трек надо открывать заново,
@@ -88,6 +88,9 @@ fn wait_op() -> bool {
             return code == 0;
         }
     }
+    // Не оставляем код предыдущей команды: иначе таймаут выглядит на
+    // экране как новый ответ APF, например open err 4.
+    LAST_ERR.store(63, core::sync::atomic::Ordering::Relaxed);
     false
 }
 
@@ -163,18 +166,20 @@ pub fn user_slot_err() -> u32 {
 /// служебный. Удачный слот остаётся активным: из него дальше читает
 /// load_slot. Коды обеих попыток видны на экране ошибки.
 pub fn open(path: &str) -> bool {
-    for attempt in 0..3u32 {
+    const RETRY_TICKS: [u32; 3] = [2_205, 4_410, 8_820]; // 50/100/200 мс
+    for attempt in 0..4u32 {
         if open_once(path) {
             return true;
         }
-        if last_err() != 4 || attempt == 2 {
+        if last_err() != 4 || attempt == 3 {
             break;
         }
-        // На старте APF иногда отвечает 4 даже на путь, который сразу
-        // после этого открывается нормально. Другие коды не повторяем:
-        // отсутствующий index/m3u не должен добавлять паузы в запуск.
+        // Контрольная проба на железе открывала тот же путь сразу после
+        // серии коротких повторов. Даём APF нарастающую паузу: ошибка 4
+        // временная, переданная структура пути при этом побитово верна.
+        // Другие коды не повторяем, чтобы поиск index/m3u не замедлять.
         let t0 = crate::chipbox_read(0x18);
-        while crate::chipbox_read(0x18).wrapping_sub(t0) < 2_205 {
+        while crate::chipbox_read(0x18).wrapping_sub(t0) < RETRY_TICKS[attempt as usize] {
             core::hint::spin_loop();
         }
     }
