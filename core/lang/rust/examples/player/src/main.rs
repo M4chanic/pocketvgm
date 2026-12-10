@@ -1642,7 +1642,11 @@ fn load_songlengths(md5h: &[u8; 32], dir: &str) -> alloc::vec::Vec<u32> {
     if size == 0 || size == 0xFFFF_FFFF {
         return out;
     }
-    let db = load_slot(size);
+    let db = match load_aux_slot(size) {
+        Some(db) => db,
+        None => return out,
+    };
+    let db = db.bytes();
     let mut pos = 0usize;
     while pos + 33 <= db.len() {
         // строка вида md5=... — ищем совпадение в начале строки
@@ -1743,8 +1747,8 @@ fn sid_play(data: &[u8], pl: &PlayCtx) -> Ctl {
         .unwrap_or("").trim_end_matches('\0').into();
 
     // Длительности подпесен из базы HVSC (Songlengths.md5 в папке музыки).
-    // ВАЖНО: load_slot перезапишет staging — все нужные данные SID уже
-    // скопированы выше (body_vec и owned-строки).
+    // База читается в отдельный буфер и стартовый SID в staging не затирает.
+    // body_vec и owned-строки всё равно нужны: слот меняется на файл базы.
     let md5h = vgm_core::md5::md5_hex(data);
     let lens = load_songlengths(&md5h, files::dir_of(pl.list.get(pl.idx).map_or("", |p| p.as_str())));
     if !lens.is_empty() {
@@ -2198,13 +2202,14 @@ fn main() -> ! {
                 let isize = files::take_open_size()
                     .unwrap_or_else(|| File::size(files::slot()));
                 if isize != 0 && isize != 0xFFFF_FFFF && isize <= STAGE_MAX {
-                    let idata = load_slot(isize);
-                    if let Some((lst, i)) = files::siblings_from_index(idata, &own_path) {
-                        println!("Индекс {cand}: {} треков в папке", lst.len());
-                        list = lst;
-                        idx = i;
-                        found = Some(cand);
-                        break;
+                    if let Some(idata) = load_aux_slot(isize) {
+                        if let Some((lst, i)) = files::siblings_from_index(idata.bytes(), &own_path) {
+                            println!("Индекс {cand}: {} треков в папке", lst.len());
+                            list = lst;
+                            idx = i;
+                            found = Some(cand);
+                            break;
+                        }
                     }
                 }
             }
@@ -2249,13 +2254,14 @@ fn main() -> ! {
                 if psize == 0 || psize > 0x40_0000 {
                     continue; // не похоже на плейлист
                 }
-                let pdata = load_slot(psize);
-                list = files::parse_m3u(pdata, &base);
-                idx = list.iter().position(|p| *p == own_path).unwrap_or(0);
-                println!("Найден плейлист {cand}: {} треков", list.len());
-                // В слоте теперь ПЛЕЙЛИСТ, а не выбранный трек.
-                found = Some(cand.clone());
-                break;
+                if let Some(pdata) = load_aux_slot(psize) {
+                    list = files::parse_m3u(pdata.bytes(), &base);
+                    idx = list.iter().position(|p| *p == own_path).unwrap_or(0);
+                    println!("Найден плейлист {cand}: {} треков", list.len());
+                    // В слоте теперь ПЛЕЙЛИСТ, а не выбранный трек.
+                    found = Some(cand.clone());
+                    break;
+                }
             }
         }
         if list.is_empty() {
@@ -2267,10 +2273,16 @@ fn main() -> ! {
     // там — переоткрывать его через openfile не нужно (и нельзя
     // зависеть от openfile для базового воспроизведения).
     //
-    // Если рядом нашёлся плейлист, в слоте лежит ОН: без этого первый
-    // трек не переоткрывался, и плеер брался играть текст m3u —
-    // «unknown format» на файле, который до плейлиста играл нормально.
+    // Если рядом нашёлся индекс или плейлист, в APF-слоте лежит ОН.
+    // Для выбранного m3u initial_data пуст, поэтому первый музыкальный трек
+    // открывается из списка; обычный стартовый трек берётся из сохранённого
+    // staging и не зависит от того, какой вспомогательный файл открыт в слоте.
     let mut in_slot: String = found.unwrap_or_else(|| own_path.clone());
+    // Выбранный через меню трек уже прочитан выше. Индекс и внешний m3u
+    // читаются в отдельный буфер, поэтому staging всё ещё содержит этот трек:
+    // повторный openfile для первого воспроизведения не нужен. При выборе m3u
+    // в staging сам плейлист, и первый музыкальный файл открывается как обычно.
+    let mut initial_data = if is_m3u { None } else { Some(staged) };
 
     loop {
         let path = list[idx].clone();
@@ -2291,7 +2303,8 @@ fn main() -> ! {
         // Признак снимаем всегда: если содержимое слота подменяли (база
         // длительностей SID), «этот файл уже открыт» больше не верно.
         let dirty = files::take_dirty();
-        let opened = if path == in_slot && !dirty {
+        let use_initial = initial_data.is_some() && path == own_path;
+        let opened = if use_initial || (path == in_slot && !dirty) {
             true
         } else if files::open(&path) {
             // Слот выбирает files::open: служебный, при отказе —
@@ -2301,7 +2314,9 @@ fn main() -> ! {
         } else {
             false
         };
-        let ctl = if !opened {
+        let ctl = if use_initial {
+            dispatch(initial_data.unwrap(), &pl)
+        } else if !opened {
             // Коды APF для диагностики с экрана: «open err A/B idx:C
             // own:D», где A — слот пользователя, B — служебный (см.
             // files::open), C и D — пробы ниже. Хвост пути ушёл с этой
@@ -2344,6 +2359,9 @@ fn main() -> ! {
             } else if fsize > STAGE_MAX {
                 error_wait("error", "file too large (over 7M)")
             } else {
+                // Следующее чтение заменит staging, поэтому сохранённый
+                // стартовый трек больше нельзя использовать без openfile.
+                initial_data = None;
                 match load_validated(&path, fsize) {
                     Ok(data) => {
                         let stale = m3u_head_valid
@@ -2427,6 +2445,32 @@ static DEC_MS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::ne
 
 fn ticks_ms(from: u32) -> u32 {
     chipbox_read(0x18).wrapping_sub(from) / 44
+}
+
+/// Вспомогательный файл в куче, а не поверх стартового трека в staging.
+/// Буфер выровнен и выделен с запасом до целого слова для записи APF.
+struct AuxData {
+    words: alloc::vec::Vec<u32>,
+    len: usize,
+}
+
+impl AuxData {
+    fn bytes(&self) -> &[u8] {
+        unsafe { core::slice::from_raw_parts(self.words.as_ptr() as *const u8, self.len) }
+    }
+}
+
+fn load_aux_slot(size: u32) -> Option<AuxData> {
+    if size == 0 || size == 0xFFFF_FFFF || size > STAGE_MAX {
+        return None;
+    }
+    let len = size as usize;
+    let mut words = alloc::vec![0u32; (len + 3) / 4];
+    let addr = words.as_mut_ptr() as u32;
+    if !files::read_slot_to(files::slot(), size, addr) {
+        return None;
+    }
+    Some(AuxData { words, len })
 }
 
 /// Чтение содержимого слота в staging-буфер; при ошибке возвращает пустой
