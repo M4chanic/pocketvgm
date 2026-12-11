@@ -997,6 +997,7 @@ module core_top (
   wire audio_playback_en;
   wire audio_flush;
   wire [11:0] audio_buffer_fill;
+  wire chip_audio_mute;
 
   // Внешний Wishbone-регион LiteX (0x8000_0000) — chipbox
   wire [29:0] wb_addr;
@@ -1168,6 +1169,7 @@ module core_top (
 
   chipbox chipbox (
       .clk(clk_sys_57_12),
+      .audio_mute(chip_audio_mute),
 
       .slot_upd_info(slot_upd_s2[23:0]),
       .slot_upd_size(slot_upd_s2[55:24]),
@@ -1327,6 +1329,7 @@ module core_top (
       .chip_left(chip_left),
       .chip_right(chip_right),
       .chip_sample_toggle(chip_sample_toggle),
+      .audio_mute(chip_audio_mute),
 
       .audio_playback_en(audio_playback_en),
       .audio_flush(audio_flush),

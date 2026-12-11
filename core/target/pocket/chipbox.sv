@@ -127,6 +127,8 @@ module chipbox #(
     output reg signed [15:0] chip_left = 0,
     output reg signed [15:0] chip_right = 0,
     output reg chip_sample_toggle = 0,
+    // Полное глушение выхода между Load и началом нового воспроизведения.
+    output reg audio_mute = 1,
 
     // Память сэмплов (PSRAM в core_top, C++-модель в Verilator).
     // Адрес — в 16-битных словах; строб на один такт, ответ чтения —
@@ -465,6 +467,25 @@ module chipbox #(
   wire [20:0] k060_cur_fa = k060_rr == 0 ? k060_fa0 : k060_rr == 1 ? k060_fa1
                           : k060_rr == 2 ? k060_fa2 : k060_fa3;
 `endif
+
+  // Load приходит ещё до входа фирмвари в main. На это время полностью
+  // закрываем выход: ни старый трек, ни сбросовый шум чипов не слышен.
+  // Бит 31 регистра управления снимает mute только из dispatch().
+  reg [7:0] slot_upd_seen = 0;
+  always @(posedge clk) begin
+    if (reset) begin
+      audio_mute <= 1;
+      slot_upd_seen <= 0;
+    end else begin
+      if (stb && cyc && !wb_served && we && addr[5:0] == 5'h2 && data_write[31]) begin
+        audio_mute <= 0;
+      end
+      if (slot_upd_info[23:16] != slot_upd_seen) begin
+        slot_upd_seen <= slot_upd_info[23:16];
+        audio_mute <= 1;
+      end
+    end
+  end
 
   always @(posedge clk) begin
     ack <= 0;

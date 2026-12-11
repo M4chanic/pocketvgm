@@ -12,6 +12,7 @@ module audio (
     input wire signed [15:0] chip_left,
     input wire signed [15:0] chip_right,
     input wire chip_sample_toggle,
+    input wire audio_mute,
 
     input wire audio_playback_en,
     input wire audio_flush,
@@ -128,6 +129,13 @@ module audio (
     end
   end
 
+  wire audio_mute_s;
+  synch_3 mute_synch (
+      audio_mute,
+      audio_mute_s,
+      audio_mclk
+  );
+
   // Микс CSR-потока фирмвари и чипов с насыщением до 16 бит
   wire signed [15:0] fifo_l = audio_playback_en_s && ~empty ? audio_l : 16'h0;
   wire signed [15:0] fifo_r = audio_playback_en_s && ~empty ? audio_r : 16'h0;
@@ -135,8 +143,10 @@ module audio (
   wire signed [16:0] sum_l = fifo_l + chip_l_m;
   wire signed [16:0] sum_r = fifo_r + chip_r_m;
 
-  wire signed [15:0] mix_l = sum_l > 32767 ? 16'd32767 : sum_l < -32768 ? -16'd32768 : sum_l[15:0];
-  wire signed [15:0] mix_r = sum_r > 32767 ? 16'd32767 : sum_r < -32768 ? -16'd32768 : sum_r[15:0];
+  wire signed [15:0] mix_l = audio_mute_s ? 16'h0 :
+      sum_l > 32767 ? 16'd32767 : sum_l < -32768 ? -16'd32768 : sum_l[15:0];
+  wire signed [15:0] mix_r = audio_mute_s ? 16'h0 :
+      sum_r > 32767 ? 16'd32767 : sum_r < -32768 ? -16'd32768 : sum_r[15:0];
 
   ////////////////////////////////////////////////////////////////////////////////////////
   // i2s Generation
