@@ -17,6 +17,7 @@ use litex_openfpga::*;
 use riscv_rt::entry;
 use vgm_core::{decompress, Chip, Event, Gd3, Header, Reader};
 
+mod apf_protocol;
 mod files;
 mod font;
 mod ui;
@@ -2518,128 +2519,54 @@ fn load_slot(size: u32) -> &'static [u8] {
     unsafe { core::slice::from_raw_parts(STAGE_BASE as *const u8, size as usize) }
 }
 
-fn fnv1a32(data: &[u8]) -> u32 {
-    let mut h = 0x811c_9dc5u32;
-    for &b in data {
-        h = (h ^ b as u32).wrapping_mul(0x0100_0193);
-    }
-    h
-}
+struct HardwareLoad;
 
-fn content_plausible(path: &str, d: &[u8]) -> bool {
-    if d.len() < 8 {
-        return false;
+impl apf_protocol::LoadBridge for HardwareLoad {
+    fn open(&mut self, path: &str) -> bool {
+        files::open(path)
     }
-    if &d[0..4] == b"Vgm " {
-        let eof = u32::from_le_bytes([d[4], d[5], d[6], d[7]]);
-        return eof == 0 || eof + 4 == d.len() as u32;
-    }
-    if d[0] == 0x1F && d[1] == 0x8B {
-        let n = d.len();
-        let isize_le = u32::from_le_bytes([d[n - 4], d[n - 3], d[n - 2], d[n - 1]]);
-        return isize_le <= 28 * 1024 * 1024;
-    }
-    if d.len() >= 5 && &d[0..5] == b"NESM\x1A" {
-        return true;
-    }
-    if &d[0..3] == b"GBS" && d[3] == 1 {
-        return true;
-    }
-    if &d[0..4] == b"PSID" || &d[0..4] == b"RSID" {
-        return true;
-    }
-    if &d[0..4] == b"MThd" || &d[0..4] == b"GYMX" {
-        return true;
-    }
-    files::has_ext(path, ".gym")
-}
 
-struct LoadError {
-    code: u32,
-    attempt: u32,
-    reason: &'static str,
-    slot: u32,
-    size: u32,
-    first: u32,
-    second: u32,
-    head: u32,
-    tail: u32,
-}
+    fn take_open_size(&mut self) -> Option<u32> {
+        files::take_open_size()
+    }
 
-impl LoadError {
-    fn new(attempt: u32, size: u32) -> Self {
-        Self {
-            code: 98,
-            attempt,
-            reason: "fmt",
-            slot: files::slot(),
-            size,
-            first: 0,
-            second: 0,
-            head: 0,
-            tail: 0,
+    fn last_update_size(&mut self) -> Option<u32> {
+        files::last_update_size(files::slot())
+    }
+
+    fn datatable_size(&mut self) -> u32 {
+        File::size(files::slot())
+    }
+
+    fn slot(&mut self) -> u32 {
+        files::slot()
+    }
+
+    fn last_err(&mut self) -> u32 {
+        files::last_err()
+    }
+
+    fn delay_ms(&mut self, ms: u32) {
+        let t0 = chipbox_read(0x18);
+        while ticks_ms(t0) < ms {
+            core::hint::spin_loop();
         }
+    }
+
+    fn read(&mut self, size: u32) -> &'static [u8] {
+        load_slot(size)
     }
 }
 
 /// Проверяем формат и стабильность staging до трёх раз. При обычном
 /// переключении повтор включает openfile; для выбранного через меню файла
 /// достаточно перечитать уже открытый APF-слот — новый openfile не нужен.
-fn load_validated(path: &str, mut size: u32, reopen: bool) -> Result<&'static [u8], LoadError> {
-    let mut failure = LoadError::new(0, size);
-    for attempt in 1..=3u32 {
-        failure = LoadError::new(attempt, size);
-        if attempt > 1 {
-            if reopen {
-                if !files::open(path) {
-                    failure.code = files::last_err();
-                    failure.reason = "open";
-                    return Err(failure);
-                }
-                size = files::take_open_size().unwrap_or_else(|| File::size(files::slot()));
-            } else {
-                size = files::last_update_size(files::slot())
-                    .unwrap_or_else(|| File::size(files::slot()));
-                let t0 = chipbox_read(0x18);
-                while ticks_ms(t0) < 50 {
-                    core::hint::spin_loop();
-                }
-            }
-            failure = LoadError::new(attempt, size);
-        }
-        if size == 0 || size == 0xFFFF_FFFF || size > STAGE_MAX {
-            failure.reason = "size";
-            return Err(failure);
-        }
-        let data = load_slot(size);
-        failure.slot = files::slot();
-        if data.is_empty() {
-            failure.code = files::last_err();
-            failure.reason = "read";
-            return Err(failure);
-        }
-        failure.first = fnv1a32(data);
-        failure.second = failure.first;
-        if data.len() < 4 {
-            continue;
-        }
-        failure.head = u32::from_be_bytes([data[0], data[1], data[2], data[3]]);
-        let n = data.len();
-        failure.tail = u32::from_be_bytes([data[n - 4], data[n - 3], data[n - 2], data[n - 1]]);
-        if !content_plausible(path, data) {
-            continue;
-        }
-        let t0 = chipbox_read(0x18);
-        while ticks_ms(t0) < 20 {
-            core::hint::spin_loop();
-        }
-        failure.second = fnv1a32(data);
-        if failure.first == failure.second {
-            return Ok(data);
-        }
-        failure.reason = "chg";
-    }
-    Err(failure)
+fn load_validated(
+    path: &str,
+    size: u32,
+    reopen: bool,
+) -> Result<&'static [u8], apf_protocol::LoadError> {
+    apf_protocol::load_validated(&mut HardwareLoad, path, size, STAGE_MAX, reopen)
 }
 
 /// Определение формата по магии и запуск

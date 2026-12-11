@@ -113,7 +113,7 @@ pub fn slot_path() -> String {
         return String::new();
     }
     let raw = unsafe { core::slice::from_raw_parts(STRUCT_BUF as *const u8, 256) };
-    let len = raw.iter().position(|&b| b == 0).unwrap_or(255);
+    let len = crate::apf_protocol::response_len(raw);
     String::from_utf8_lossy(&raw[..len]).into_owned()
 }
 
@@ -150,7 +150,6 @@ fn push_param_struct(path: &str) {
 /// слота, а из-за отдачи структуры без конвейерного сдвига (см. ofile_q
 /// в core_top.sv). Служебный слот оставлен на случай, если слот
 /// пользователя откажет.
-const OPEN_SLOT: u32 = 3;
 /// Слот, который выбрал пользователь через Load
 static USER_SLOT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(1);
 /// Код APF от попытки в слоте пользователя — для экрана ошибки
@@ -165,60 +164,77 @@ pub fn user_slot_err() -> u32 {
     USER_SLOT_ERR.load(core::sync::atomic::Ordering::Relaxed)
 }
 
-/// Открыть произвольный путь. false — файла нет/ошибка.
-///
-/// Сначала в слот пользователя, как до 0.2.10, при отказе — в
-/// служебный. Удачный слот остаётся активным: из него дальше читает
-/// load_slot. Коды обеих попыток видны на экране ошибки.
-pub fn open(path: &str) -> bool {
-    const RETRY_TICKS: [u32; 3] = [2_205, 4_410, 8_820]; // 50/100/200 мс
-    for attempt in 0..4u32 {
-        if open_once(path) {
-            return true;
-        }
-        if last_err() != 4 || attempt == 3 {
-            break;
-        }
-        // Контрольная проба на железе открывала тот же путь сразу после
-        // серии коротких повторов. Даём APF нарастающую паузу: ошибка 4
-        // временная, переданная структура пути при этом побитово верна.
-        // Другие коды не повторяем, чтобы поиск index/m3u не замедлять.
+struct HardwareOpen;
+
+impl crate::apf_protocol::OpenBridge for HardwareOpen {
+    fn begin_open(&mut self) {
+        LAST_OPEN_VALID.store(false, core::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn bridge_reads(&mut self) -> u32 {
+        bridge_reads()
+    }
+
+    fn user_slot(&mut self) -> u32 {
+        USER_SLOT.load(core::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn set_slot(&mut self, slot: u32) {
+        set_slot(slot);
+    }
+
+    fn update_count(&mut self) -> u32 {
+        upd_count()
+    }
+
+    fn open_as(&mut self, path: &str) -> bool {
+        open_as(path)
+    }
+
+    fn note_user_reads(&mut self, reads: u32) {
+        READS_USER.store(reads, core::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn wait_slot_update(&mut self, previous: u32, slot: u32) -> bool {
+        wait_slot_update(previous, slot)
+    }
+
+    fn update_size(&mut self) -> u32 {
+        crate::chipbox_read(0x21)
+    }
+
+    fn datatable_size(&mut self, slot: u32) -> u32 {
+        litex_openfpga::File::size(slot)
+    }
+
+    fn set_open_size(&mut self, size: u32) {
+        set_open_size(size);
+    }
+
+    fn note_user_error(&mut self, code: u32) {
+        USER_SLOT_ERR.store(code, core::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn note_open_reads(&mut self, reads: u32) {
+        READS_OPEN.store(reads, core::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn last_err(&mut self) -> u32 {
+        last_err()
+    }
+
+    fn delay_ticks(&mut self, ticks: u32) {
         let t0 = crate::chipbox_read(0x18);
-        while crate::chipbox_read(0x18).wrapping_sub(t0) < RETRY_TICKS[attempt as usize] {
+        while crate::chipbox_read(0x18).wrapping_sub(t0) < ticks {
             core::hint::spin_loop();
         }
     }
-    false
 }
 
-fn open_once(path: &str) -> bool {
-    LAST_OPEN_VALID.store(false, core::sync::atomic::Ordering::Relaxed);
-    let c0 = bridge_reads();
-    let user_slot = USER_SLOT.load(core::sync::atomic::Ordering::Relaxed);
-    set_slot(user_slot);
-    let u0 = upd_count();
-    let ok = open_as(path);
-    let c1 = bridge_reads();
-    READS_USER.store(c1.wrapping_sub(c0) & 0xFFFF, core::sync::atomic::Ordering::Relaxed);
-    if ok {
-        let size = if wait_slot_update(u0, user_slot) {
-            crate::chipbox_read(0x21)
-        } else {
-            litex_openfpga::File::size(user_slot)
-        };
-        set_open_size(size);
-        return true;
-    }
-    USER_SLOT_ERR.store(last_err(), core::sync::atomic::Ordering::Relaxed);
-    set_slot(OPEN_SLOT);
-    let ok = open_as(path);
-    READS_OPEN.store(bridge_reads().wrapping_sub(c1) & 0xFFFF, core::sync::atomic::Ordering::Relaxed);
-    if ok {
-        set_open_size(litex_openfpga::File::size(OPEN_SLOT));
-        return true;
-    }
-    set_slot(user_slot);
-    false
+/// Открыть произвольный путь. false — файла нет/ошибка.
+/// Порядок и повторы проверены host-тестами apf_protocol.
+pub fn open(path: &str) -> bool {
+    crate::apf_protocol::open(&mut HardwareOpen, path)
 }
 
 /// Счётчик уведомлений 008A «слот обновлён» (chipbox 0x20, биты 23:16)
@@ -407,8 +423,7 @@ pub fn read_slot_part(slot_id: u32, offset: u32, len: u32, addr: u32) -> bool {
 /// кончается многобайтовым символом UTF-8 (панику словили на .m3u с
 /// кириллицей в имени). Сравниваем байты — регистр ASCII не важен.
 pub fn has_ext(path: &str, ext: &str) -> bool {
-    let (b, e) = (path.as_bytes(), ext.as_bytes());
-    b.len() > e.len() && b[b.len() - e.len()..].eq_ignore_ascii_case(e)
+    crate::apf_protocol::has_ext(path, ext)
 }
 
 /// Хвост строки длиной не больше n байт, обрезанный по границе символа

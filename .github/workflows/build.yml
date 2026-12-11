@@ -27,6 +27,17 @@ jobs:
       - name: Сборка chipbox_tb
         run: make -C sim/chipbox_tb -j"$(nproc)"
 
+      - name: Файловый протокол APF (host)
+        run: |
+          rustc --edition=2021 --test core/lang/rust/examples/player/src/apf_protocol.rs \
+            -o "${{ runner.temp }}/apf_protocol_test"
+          "${{ runner.temp }}/apf_protocol_test"
+
+      - name: CDC размера файла
+        run: |
+          make -C sim/apf_bridge_tb -j"$(nproc)"
+          sim/apf_bridge_tb/file_size_cdc_tb
+
       - name: Селфтесты (сброс/пауза/ff/FM/NSF/GBS/SID/APU)
         working-directory: sim/chipbox_tb
         run: |

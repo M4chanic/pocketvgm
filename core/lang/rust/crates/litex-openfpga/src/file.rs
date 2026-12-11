@@ -43,10 +43,16 @@ impl File {
                 .slot_id
                 .write(|w| w.bits(bridge_slot_id));
 
-            // Ensure slot change and size read has occured, as it takes several cycles
-            peripherals.APF_BRIDGE.slot_id.read().bits();
-
-            peripherals.APF_BRIDGE.file_size.read().bits()
+            // CDC-mailbox возвращает FFFF_FFFF, пока размер запрошенного
+            // слота ещё не дошёл целиком. Это ожидание готовности, а не пауза
+            // между APF-командами; порядок openfile/008A/read не меняется.
+            for _ in 0..4096 {
+                let size = peripherals.APF_BRIDGE.file_size.read().bits();
+                if size != 0xFFFF_FFFF {
+                    return size;
+                }
+            }
+            0xFFFF_FFFF
         }
     }
 
