@@ -2061,6 +2061,10 @@ fn panic(info: &PanicInfo) -> ! {
 #[entry]
 fn main() -> ! {
     unsafe { HEAP.init(HEAP_BASE, HEAP_SIZE) };
+    // Load может перезапустить фирмварь поверх играющего трека. Глушим
+    // чипы до поиска слота, чтения индекса и любых других блокировок.
+    ctrl_reset();
+    mute_all_chips();
 
     println!("m4pocket player v0.1");
     ui::init();
@@ -2164,7 +2168,22 @@ fn main() -> ! {
     // иначе одиночный трек
     let own_path = files::slot_path();
     println!("Файл: {own_path}");
-    let staged = load_slot(size);
+    let staged = match load_validated(&own_path, size, false) {
+        Ok(data) => data,
+        Err(e) => {
+            let mut msg = String::from("read err ");
+            push_code(&mut msg, e.code);
+            msg.push_str(" - Load again");
+            let sub = alloc::format!(
+                "sl:{} sz:{} a:{} {}",
+                e.slot, e.size, e.attempt, e.reason
+            );
+            let hashes = alloc::format!("h:{:08x}/{:08x}", e.first, e.second);
+            let bytes = alloc::format!("hd:{:08x} tl:{:08x}", e.head, e.tail);
+            ui::screen("error", &msg, &sub, &hashes, &bytes, None, None);
+            loop {}
+        }
+    };
     let base = String::from(files::dir_of(&own_path));
 
     let mut list: alloc::vec::Vec<String>;
@@ -2362,7 +2381,7 @@ fn main() -> ! {
                 // Следующее чтение заменит staging, поэтому сохранённый
                 // стартовый трек больше нельзя использовать без openfile.
                 initial_data = None;
-                match load_validated(&path, fsize) {
+                match load_validated(&path, fsize, true) {
                     Ok(data) => {
                         let stale = m3u_head_valid
                             && data.len() >= m3u_head.len()
@@ -2555,26 +2574,34 @@ impl LoadError {
     }
 }
 
-/// После openfile новый размер может соседствовать со старым содержимым,
-/// а запись в staging — продолжаться после completion. Не отдаём такой
-/// буфер декомпрессору: проверяем формат и стабильность хэша, при сбое
-/// заново открываем трек не более трёх раз.
-fn load_validated(path: &str, mut size: u32) -> Result<&'static [u8], LoadError> {
+/// Проверяем формат и стабильность staging до трёх раз. При обычном
+/// переключении повтор включает openfile; для выбранного через меню файла
+/// достаточно перечитать уже открытый APF-слот — новый openfile не нужен.
+fn load_validated(path: &str, mut size: u32, reopen: bool) -> Result<&'static [u8], LoadError> {
     let mut failure = LoadError::new(0, size);
     for attempt in 1..=3u32 {
         failure = LoadError::new(attempt, size);
         if attempt > 1 {
-            if !files::open(path) {
-                failure.code = files::last_err();
-                failure.reason = "open";
-                return Err(failure);
+            if reopen {
+                if !files::open(path) {
+                    failure.code = files::last_err();
+                    failure.reason = "open";
+                    return Err(failure);
+                }
+                size = files::take_open_size().unwrap_or_else(|| File::size(files::slot()));
+            } else {
+                size = files::last_update_size(files::slot())
+                    .unwrap_or_else(|| File::size(files::slot()));
+                let t0 = chipbox_read(0x18);
+                while ticks_ms(t0) < 50 {
+                    core::hint::spin_loop();
+                }
             }
-            size = files::take_open_size().unwrap_or_else(|| File::size(files::slot()));
             failure = LoadError::new(attempt, size);
-            if size == 0 || size == 0xFFFF_FFFF || size > STAGE_MAX {
-                failure.reason = "size";
-                return Err(failure);
-            }
+        }
+        if size == 0 || size == 0xFFFF_FFFF || size > STAGE_MAX {
+            failure.reason = "size";
+            return Err(failure);
         }
         let data = load_slot(size);
         failure.slot = files::slot();
