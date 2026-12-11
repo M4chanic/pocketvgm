@@ -928,11 +928,19 @@ module core_top (
   wire [31:0] active_file_size_s;
   wire target_dataslot_done_s;
 
-  synch_3 #(
-      .WIDTH(33)
-  ) from_bridge_s (
-      {active_file_size, target_dataslot_done},
-      {active_file_size_s, target_dataslot_done_s},
+  file_size_cdc file_size_cdc (
+      .clk_write(clk_74a),
+      .clk_read(clk_sys_57_12),
+      .reset_n(pll_core_locked),
+      .source_slot_id(target_dataslot_id),
+      .source_file_size(active_file_size),
+      .requested_slot_id(apf_bridge_slot_id),
+      .requested_file_size(active_file_size_s)
+  );
+
+  synch_3 from_bridge_s (
+      target_dataslot_done,
+      target_dataslot_done_s,
       clk_sys_57_12
   );
 
