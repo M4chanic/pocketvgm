@@ -1322,6 +1322,36 @@ static int pause_selftest(const char* out) {
     return ok ? 0 : 1;
 }
 
+static int load_mute_selftest() {
+    Tb tb;
+    int failures = 0;
+    auto check = [&](bool expected, const char* stage) {
+        if (tb.top.audio_mute != expected) {
+            printf("LOAD MUTE FAIL %s: got %d, expected %d\n",
+                   stage, (int)tb.top.audio_mute, (int)expected);
+            failures++;
+        }
+    };
+    check(true, "reset");
+    tb.wb(2, true, 0x80000000u);
+    check(false, "unmute");
+    tb.top.slot_upd_info = 1u << 16;
+    tb.step();
+    check(true, "dataslot update");
+    tb.wb(2, true, 0);
+    check(true, "ordinary control write");
+    tb.wb(2, true, 0x80000000u);
+    check(false, "second unmute");
+    tb.top.reset = 1;
+    tb.step();
+    check(true, "second reset");
+    tb.top.reset = 0;
+    tb.top.slot_upd_info = 0;
+    tb.step();
+    if (!failures) printf("LOAD MUTE OK\n");
+    return failures ? 1 : 0;
+}
+
 // Селфтест софт-сброса: тон A + горы WAIT в FIFO, софт-сброс, тон B —
 // звучать должен B сразу (баг: wr_ptr не чистился, кольцо переигрывалось)
 static int reset_selftest(const char* out) {
@@ -1717,6 +1747,7 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--sid-selftest")) { return sid_selftest(out, 2.0); }
         else if (!strcmp(argv[i], "--cmds") && i + 1 < argc) { return play_cmds(argv[i+1], out); }
         else if (!strcmp(argv[i], "--pause-selftest")) { return pause_selftest(out); }
+        else if (!strcmp(argv[i], "--load-mute-selftest")) { return load_mute_selftest(); }
         else if (!strcmp(argv[i], "--reset-selftest")) { return reset_selftest(out); }
         else if (!strcmp(argv[i], "--ff-release-selftest")) { return ff_release_selftest(); }
         else if (!strcmp(argv[i], "--ff-selftest")) { return ff_selftest(); }

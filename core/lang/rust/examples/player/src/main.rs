@@ -106,7 +106,8 @@ fn ctrl_commit() {
     chipbox_write(2, CTRL_MODE.load(Relaxed) | CTRL_FLAGS.load(Relaxed));
 }
 
-/// Сменить режим формата (nsf/gbs/sid/cpu_run), сохранив флаги
+/// Сменить режим формата (nsf/gbs/sid/cpu_run), сохранив флаги.
+/// Старший бит 31 снимает аппаратный mute после загрузки через Load.
 fn ctrl_mode(m: u32) {
     CTRL_MODE.store(m, core::sync::atomic::Ordering::Relaxed);
     ctrl_commit();
@@ -342,6 +343,13 @@ const STAGE_MAX: u32 = 0x0070_0000;
 const HEAP_BASE: usize = 0x4180_0000;
 const HEAP_SIZE: usize = 32 * 1024 * 1024;
 
+/// APF пишет в SDRAM мимо CPU. После такой записи строки D-cache могут
+/// содержать прежний файл, поэтому перед чтением буфера инвалидируем кэш.
+/// Код — MANAGEMENT этого VexRiscv, rs1=0: все 64 строки по 64 байта.
+#[inline(always)]
+fn flush_data_cache() {
+    unsafe { core::arch::asm!(".word 0x0000500f") };
+}
 
 // chipbox на внешнем Wishbone-регионе LiteX
 const CHIPBOX_BASE: *mut u32 = 0x8000_0000 as *mut u32;
@@ -2636,6 +2644,9 @@ fn load_validated(path: &str, mut size: u32, reopen: bool) -> Result<&'static [u
 
 /// Определение формата по магии и запуск
 fn dispatch(staged: &'static [u8], pl: &PlayCtx) -> Ctl {
+    // Файл уже прочитан и проверен. До этой точки Load держит весь
+    // аудиовыход аппаратно заглушенным, независимо от гейнов и старого FIFO.
+    ctrl_mode(0x8000_0000);
     if staged.len() >= 5 && &staged[0..5] == b"NESM\x1a" {
         return nsf_play(staged, pl);
     }

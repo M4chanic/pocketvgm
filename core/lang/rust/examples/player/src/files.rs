@@ -85,6 +85,11 @@ fn wait_op() -> bool {
             // (0 = ok; для несуществующего файла запрос тоже «завершается»)
             let code = unsafe { p.APF_BRIDGE.command_result_code.read().bits() };
             LAST_ERR.store(code, core::sync::atomic::Ordering::Relaxed);
+            if code == 0 {
+                // APF уже записал ответ в SDRAM, но CPU может держать в
+                // D-cache прежнее содержимое того же адреса.
+                crate::flush_data_cache();
+            }
             return code == 0;
         }
     }
