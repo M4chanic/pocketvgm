@@ -125,6 +125,7 @@ static SCROLL: ScrollBuf = ScrollBuf(UnsafeCell::new([0; 192]));
 static SCROLL_LEN: AtomicUsize = AtomicUsize::new(0);
 static SCROLL_POS: AtomicUsize = AtomicUsize::new(0);
 static SCROLL_HOLD: AtomicUsize = AtomicUsize::new(0);
+static SCROLL_PHASE: AtomicUsize = AtomicUsize::new(0);
 static SCROLL_Y: AtomicUsize = AtomicUsize::new(0);
 
 /// Пауза на краях, в тиках. Тик приходит 12 раз в секунду (см. vu_tick),
@@ -143,6 +144,7 @@ fn scroll_set(s: &str, y: usize) {
     SCROLL_LEN.store(n, Relaxed);
     SCROLL_POS.store(0, Relaxed);
     SCROLL_HOLD.store(SCROLL_HOLD_TICKS, Relaxed);
+    SCROLL_PHASE.store(0, Relaxed);
     SCROLL_Y.store(y, Relaxed);
 }
 
@@ -160,7 +162,7 @@ fn band(y: usize, s: &str, color: u16) {
     text(12, y, s, color, 1);
 }
 
-/// Двигает окно на знак. Зовётся из того же тика, что и счётчик времени.
+/// Двигает окно на знак каждый третий тик: 4 знака/с при опросе 12 Гц.
 pub fn scroll_tick() {
     let len = SCROLL_LEN.load(Relaxed);
     if len == 0 {
@@ -182,6 +184,12 @@ pub fn scroll_tick() {
         SCROLL_HOLD.store(hold - 1, Relaxed);
         return;
     }
+    let phase = SCROLL_PHASE.load(Relaxed);
+    if phase < 2 {
+        SCROLL_PHASE.store(phase + 1, Relaxed);
+        return;
+    }
+    SCROLL_PHASE.store(0, Relaxed);
     let mut pos = SCROLL_POS.load(Relaxed);
     if pos >= last {
         pos = 0;
@@ -266,6 +274,11 @@ fn fmt_time(buf: &mut [u8; 8], s: u32) -> &str {
     buf[3] = b'0' + (sec / 10) as u8;
     buf[4] = b'0' + (sec % 10) as u8;
     core::str::from_utf8(&buf[..5]).unwrap_or("?")
+}
+
+pub fn stop_clock() {
+    let mut buf = [0u8; 8];
+    text(12, PROG_Y, fmt_time(&mut buf, 0), FG, 1);
 }
 
 pub fn progress(cur: u32, total: u32, diag: &str) {

@@ -3,6 +3,30 @@
     "magic": "APF_VER_1",
     "variables": [
       {
+        "name": "Output",
+        "id": 4,
+        "type": "list",
+        "enabled": true,
+        "persist": true,
+        "writeonly": true,
+        "address": "0x1000010C",
+        "defaultval": 0,
+        "options": [
+          {
+            "value": 0,
+            "name": "Stereo"
+          },
+          {
+            "value": 2,
+            "name": "Narrow"
+          },
+          {
+            "value": 1,
+            "name": "Mono"
+          }
+        ]
+      },
+      {
         "name": "Mega Drive filter",
         "id": 1,
         "type": "list",
@@ -31,6 +55,26 @@
         ]
       },
       {
+        "name": "Mega Drive FM DAC",
+        "id": 5,
+        "type": "list",
+        "enabled": true,
+        "persist": true,
+        "writeonly": true,
+        "address": "0x10000110",
+        "defaultval": 0,
+        "options": [
+          {
+            "value": 0,
+            "name": "YM3438 (clean)"
+          },
+          {
+            "value": 1,
+            "name": "YM2612 (ladder)"
+          }
+        ]
+      },
+      {
         "name": "NES filter",
         "id": 2,
         "type": "list",
@@ -55,46 +99,6 @@
         ]
       },
       {
-        "name": "Developer info",
-        "id": 3,
-        "type": "list",
-        "enabled": true,
-        "persist": true,
-        "writeonly": true,
-        "address": "0x10000108",
-        "defaultval": 0,
-        "options": [
-          {
-            "value": 0,
-            "name": "Off"
-          },
-          {
-            "value": 1,
-            "name": "On"
-          }
-        ]
-      },
-      {
-        "name": "Mega Drive FM DAC",
-        "id": 5,
-        "type": "list",
-        "enabled": true,
-        "persist": true,
-        "writeonly": true,
-        "address": "0x10000110",
-        "defaultval": 0,
-        "options": [
-          {
-            "value": 0,
-            "name": "YM3438 (clean)"
-          },
-          {
-            "value": 1,
-            "name": "YM2612 (ladder)"
-          }
-        ]
-      },
-      {
         "name": "PC Engine filter",
         "id": 6,
         "type": "list",
@@ -115,26 +119,22 @@
         ]
       },
       {
-        "name": "Output",
-        "id": 4,
+        "name": "Developer info",
+        "id": 3,
         "type": "list",
         "enabled": true,
         "persist": true,
         "writeonly": true,
-        "address": "0x1000010C",
+        "address": "0x10000108",
         "defaultval": 0,
         "options": [
           {
             "value": 0,
-            "name": "Stereo"
-          },
-          {
-            "value": 2,
-            "name": "Narrow"
+            "name": "Off"
           },
           {
             "value": 1,
-            "name": "Mono"
+            "name": "On"
           }
         ]
       }

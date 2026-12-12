@@ -178,6 +178,26 @@ pub fn response_len(raw: &[u8]) -> usize {
     raw.iter().position(|&b| b == 0).unwrap_or(255)
 }
 
+fn m3u_plausible(data: &[u8]) -> bool {
+    if data.iter().any(|&b| b == 0 || (b < 0x20 && b != b'\r' && b != b'\n' && b != b'\t')) {
+        return false;
+    }
+    const TRACK_EXTENSIONS: [&[u8]; 7] = [b".vgm", b".vgz", b".gym", b".nsf", b".gbs", b".sid", b".mid"];
+    data.split(|&b| b == b'\n').any(|line| {
+        let line = match line {
+            [b'\xEF', b'\xBB', b'\xBF', rest @ ..] => rest,
+            _ => line,
+        };
+        let start = line.iter().position(|&b| b != b' ' && b != b'\t').unwrap_or(line.len());
+        let end = line.iter().rposition(|&b| b != b' ' && b != b'\t' && b != b'\r')
+            .map_or(start, |i| i + 1);
+        let line = &line[start..end];
+        !line.starts_with(b"#") && TRACK_EXTENSIONS.iter().any(|ext| {
+            line.len() > ext.len() && line[line.len() - ext.len()..].eq_ignore_ascii_case(ext)
+        })
+    })
+}
+
 fn content_plausible(path: &str, data: &[u8]) -> bool {
     if data.len() < 8 {
         return false;
@@ -202,6 +222,9 @@ fn content_plausible(path: &str, data: &[u8]) -> bool {
     }
     if &data[0..4] == b"MThd" || &data[0..4] == b"GYMX" {
         return true;
+    }
+    if has_ext(path, ".m3u") {
+        return m3u_plausible(data);
     }
     has_ext(path, ".gym")
 }
@@ -427,6 +450,25 @@ mod tests {
             assert_eq!(mock.open_count, 0);
             assert_eq!(mock.delays, [20]);
         }
+    }
+
+    #[test]
+    fn validated_read_accepts_text_m3u_and_rejects_stale_data() {
+        static M3U: &[u8] = b"\xEF\xBB\xBF#EXTM3U\r\n01 - Opening.vgz\r\n02 - Theme.VGM\r\n";
+        let mut mock = LoadMock::new(M3U.len() as u32);
+        mock.reads.push_back(M3U);
+        let got = load_validated(&mut mock, "playlist.m3u", M3U.len() as u32, 7 * 1024 * 1024, false)
+            .unwrap();
+        assert_eq!(got, M3U);
+        assert_eq!(mock.read_count, 1);
+
+        let mut mock = LoadMock::new(WRONG.len() as u32);
+        mock.reads.extend([WRONG, WRONG, WRONG]);
+        let error = load_validated(&mut mock, "playlist.m3u", WRONG.len() as u32, 7 * 1024 * 1024, false)
+            .err()
+            .unwrap();
+        assert_eq!(error.code, 98);
+        assert_eq!(error.reason, "fmt");
     }
 
     #[test]

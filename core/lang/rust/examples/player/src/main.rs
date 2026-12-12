@@ -717,26 +717,17 @@ fn pce_filter_mode() -> u32 {
 
 static PCE_FILTER_ON: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
-static PCE_FILTER_CUR: core::sync::atomic::AtomicU32 =
-    core::sync::atomic::AtomicU32::new(u32::MAX);
 
 fn pce_filter_set(on: bool) {
     use core::sync::atomic::Ordering::Relaxed;
     PCE_FILTER_ON.store(on, Relaxed);
-    let m = if on { pce_filter_mode() } else { 0 };
-    PCE_FILTER_CUR.store(m, Relaxed);
-    chipbox_write(0x3F, m);
+    chipbox_write(0x3F, if on { pce_filter_mode() } else { 0 });
 }
 
 fn pce_filter_tick() {
     use core::sync::atomic::Ordering::Relaxed;
-    if !PCE_FILTER_ON.load(Relaxed) {
-        return;
-    }
-    let m = pce_filter_mode();
-    if m != PCE_FILTER_CUR.load(Relaxed) {
-        PCE_FILTER_CUR.store(m, Relaxed);
-        chipbox_write(0x3F, m);
+    if PCE_FILTER_ON.load(Relaxed) {
+        chipbox_write(0x3F, pce_filter_mode());
     }
 }
 
@@ -1118,12 +1109,12 @@ fn browser(b: &mut Buttons, pl: &PlayCtx) -> Option<usize> {
     browse_list(b, &names, pl.idx, "playlist")
 }
 
-fn nsf_song_browser(b: &mut Buttons, playing: u8, num_songs: u8) -> Option<u8> {
+fn subsong_browser(b: &mut Buttons, playing: u8, num_songs: u8, title: &str) -> Option<u8> {
     let labels: alloc::vec::Vec<String> = (0..num_songs)
         .map(|i| alloc::format!("Song {:02}", i + 1))
         .collect();
     let names: alloc::vec::Vec<&str> = labels.iter().map(String::as_str).collect();
-    browse_list(b, &names, playing as usize, "NSF songs").map(|i| i as u8)
+    browse_list(b, &names, playing as usize, title).map(|i| i as u8)
 }
 
 struct CmdSink {
@@ -1216,6 +1207,9 @@ fn hold(b: &mut Buttons, mode: u32, mut stopped: bool) -> Option<Ctl> {
     loop {
         if stopped {
             ctrl_reset(); // сброс: чипы и FIFO в тишину
+            if !dev_mode() {
+                ui::stop_clock();
+            }
             ui::status("STOPPED");
         } else {
             ctrl_mode(mode); ctrl_pause(true);
@@ -1262,7 +1256,7 @@ fn hold(b: &mut Buttons, mode: u32, mut stopped: bool) -> Option<Ctl> {
 const AUTO_NEXT_S: u32 = 180;
 
 /// Общий цикл NSF/GBS/SID: вверх/вниз — подпесни, остальное — transport.
-/// `song_select` заменяет файловый браузер нумерованным списком подпесен NSF.
+/// `song_select` заменяет файловый браузер нумерованным списком подпесен.
 /// `start_song` полностью перезапускает воспроизведение (данные уже
 /// в PSRAM, перегенерируется только стаб), `draw` рисует экран.
 fn song_loop(
@@ -1270,7 +1264,7 @@ fn song_loop(
     start: u8,
     mode: u32,
     pl: &PlayCtx,
-    song_select: bool,
+    song_select: Option<&'static str>,
     lens: &[u32],
     gb_diag: bool,
     mut start_song: impl FnMut(u8),
@@ -1306,9 +1300,9 @@ fn song_loop(
                 Some(ctl) => return ctl,
                 None => {}
             }
-        } else if edge & BTN_SEL != 0 && song_select && num_songs > 1 {
+        } else if edge & BTN_SEL != 0 && song_select.is_some() && num_songs > 1 {
             ctrl_mode(mode); ctrl_pause(true);
-            let r = nsf_song_browser(&mut b, song, num_songs);
+            let r = subsong_browser(&mut b, song, num_songs, song_select.unwrap_or("Songs"));
             ctrl_pause(false);
             if let Some(selected) = r {
                 song = selected;
@@ -1450,7 +1444,7 @@ fn nsf_play(data: &[u8], pl: &PlayCtx) -> Ctl {
         );
     };
 
-    song_loop(num_songs, song, mode, pl, true, &[], false, move |s| {
+    song_loop(num_songs, song, mode, pl, Some("NSF songs"), &[], false, move |s| {
         // Стаб: SEI, банки (если надо), A=песня X=0(NTSC) Y=0, JSR INIT,
         // цикл по play-тику ($5FF0), JSR PLAY
         let mut stub: alloc::vec::Vec<u8> = alloc::vec::Vec::new();
@@ -1614,7 +1608,7 @@ fn gbs_play(data: &[u8], pl: &PlayCtx) -> Ctl {
         );
     };
 
-    song_loop(num_songs, song, 0xC, pl, false, &[], true, move |s| {
+    song_loop(num_songs, song, 0xC, pl, Some("GBS songs"), &[], true, move |s| {
         // Стаб: $00-$60 — RST/IRQ-трамплины JP LOAD+n (GBS-спека: драйверы
         // зовут RST как подпрограммы по LOAD+n — Metal Masters и др.);
         // тело на $00A0 (бут-инъекция железа приводит PC туда с $0000)
@@ -1826,7 +1820,7 @@ fn sid_play(data: &[u8], pl: &PlayCtx) -> Ctl {
         );
     };
 
-    song_loop(num_songs, start_song, 0x14, pl, false, &lens, false, move |s| {
+    song_loop(num_songs, start_song, 0x14, pl, None, &lens, false, move |s| {
         ctrl_mode(0); // остановить CPU
 
         // чистый образ: нули + данные + стаб + векторы
@@ -3226,7 +3220,6 @@ fn vgm_play(staged: &[u8], pl: &PlayCtx) -> Ctl {
     // 14 кГц, задокументированная на NESdev. Включаем только там, где это
     // действительно Famicom.
     nes_filter_set(nes_clk != 0);
-    pce_filter_set(huc_clk != 0);
     // RF5C164 (Mega CD) и его аркадный родич RF5C68. Отсчёт чип выдаёт раз
     // в 384 такта своей тактовой; гейн предварительный, калибруется методом
     // задачи 69.
@@ -3332,6 +3325,7 @@ fn vgm_play(staged: &[u8], pl: &PlayCtx) -> Ctl {
             | gain_of(header, if header.clocks.gb_dmg != 0 { GB_GAIN } else { 0 }, 0x13) << 8,
     );
     ctrl_reset();
+    pce_filter_set(huc_clk != 0);
     // Game Boy в VGM: рипа с кодом нет, играет поток записей в APU.
     // Бит 8 выводит звуковую часть из сброса, не поднимая SM83. Строго
     // после ctrl_reset: тот обнуляет слово режима целиком.
