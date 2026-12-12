@@ -152,8 +152,9 @@ as `--playlists`.
 - **Up / Down** — previous/next subsong within NSF/GBS
 - **A** — pause, **B** — stop
 - **R (hold)** — fast forward ×8
-- **Select** — playlist browser; **R** there cycles sequential, repeat track,
-  repeat playlist and shuffle modes
+- **Select** — numbered subsong browser for NSF, or the file playlist browser
+  for other formats; **R** there cycles sequential, repeat track, repeat
+  playlist and shuffle modes
 
 On start the core shows a title screen identifying the Console or Arcade
 variant. **A** or **Select** resumes the previously selected tune; choosing a

@@ -386,19 +386,20 @@ pub fn title(version: &str, core: crate::support::CoreKind) {
             text(12, 86, "Sega: MD / 32X / CD / SMS / GG", FG, 1);
             text(12, 100, "Nintendo: NES / Game Boy", FG, 1);
             text(12, 114, "PCE / WonderSwan / Pico", FG, 1);
-            text(12, 128, "MSX / Vectrex / ZX / PC-88/98", DIM, 1);
+            text(12, 128, "MSX / Vectrex / ZX / PC-88/98", FG, 1);
         }
     }
     hline(144, DIM);
+    text(12, 158, "Pocket menu:", DIM, 1);
     let load = if core == CoreKind::Arcade {
-        "Pocket menu: Load Arcade"
+        "Load Arcade"
     } else {
-        "Pocket menu: Load VGM"
+        "Load VGM or Load NSF"
     };
-    text(12, 160, load, ACCENT, 1);
-    text(12, 176, "Choose a tune to play.", FG, 1);
-    text(12, 204, "A / Select: resume last track", DIM, 1);
-    text(12, 220, "Left/right: previous / next", DIM, 1);
+    text(12, 174, load, ACCENT, 1);
+    text(12, 190, "Choose a tune to play.", FG, 1);
+    text(12, 212, "A / Select: resume last track", DIM, 1);
+    text(12, 228, "Left/right: previous / next", DIM, 1);
     present();
 }
 

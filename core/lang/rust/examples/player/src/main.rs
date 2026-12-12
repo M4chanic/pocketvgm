@@ -434,7 +434,7 @@ fn core_kind() -> support::CoreKind {
 
 fn require_console(format: &str) -> Option<Ctl> {
     if core_kind() == support::CoreKind::Arcade {
-        Some(error_wait2("wrong core", "open in PocketVGM Console", format))
+        Some(error_wait2("wrong core", "Open in Console core of PocketVGM", format))
     } else {
         None
     }
@@ -1076,29 +1076,25 @@ fn basename(p: &str) -> &str {
     }
 }
 
-/// Модальный браузер плейлиста (музыка продолжает играть из FIFO/железа).
-/// Some(i) — прыгнуть на трек i, None — закрыть (нужна перерисовка).
+/// Модальный список: Some(i) — выбрать строку, None — закрыть.
 /// R — переключить режим воспроизведения, текущий виден в заголовке.
-fn browser(b: &mut Buttons, pl: &PlayCtx) -> Option<usize> {
-    let mut cur = pl.idx;
+fn browse_list(b: &mut Buttons, names: &[&str], playing: usize, title: &str) -> Option<usize> {
+    let mut cur = playing;
     let draw = |cur: usize| {
-        let mut names: alloc::vec::Vec<&str> = alloc::vec::Vec::new();
-        for p in pl.list {
-            names.push(basename(p));
-        }
-        let mut hdr = String::from("playlist [");
+        let mut hdr = String::from(title);
+        hdr.push_str(" [");
         hdr.push_str(ui::mode_name());
         hdr.push(']');
-        ui::browser(&names, cur, pl.idx, &hdr);
+        ui::browser(names, cur, playing, &hdr);
     };
     draw(cur);
     loop {
         let e = b.take();
         if e & BTN_DOWN != 0 {
-            cur = if cur + 1 >= pl.list.len() { 0 } else { cur + 1 };
+            cur = if cur + 1 >= names.len() { 0 } else { cur + 1 };
             draw(cur);
         } else if e & BTN_UP != 0 {
-            cur = if cur == 0 { pl.list.len() - 1 } else { cur - 1 };
+            cur = if cur == 0 { names.len() - 1 } else { cur - 1 };
             draw(cur);
         } else if e & BTN_R != 0 {
             cycle_mode();
@@ -1112,6 +1108,22 @@ fn browser(b: &mut Buttons, pl: &PlayCtx) -> Option<usize> {
             core::hint::spin_loop();
         }
     }
+}
+
+fn browser(b: &mut Buttons, pl: &PlayCtx) -> Option<usize> {
+    let mut names: alloc::vec::Vec<&str> = alloc::vec::Vec::new();
+    for p in pl.list {
+        names.push(basename(p));
+    }
+    browse_list(b, &names, pl.idx, "playlist")
+}
+
+fn nsf_song_browser(b: &mut Buttons, playing: u8, num_songs: u8) -> Option<u8> {
+    let labels: alloc::vec::Vec<String> = (0..num_songs)
+        .map(|i| alloc::format!("Song {:02}", i + 1))
+        .collect();
+    let names: alloc::vec::Vec<&str> = labels.iter().map(String::as_str).collect();
+    browse_list(b, &names, playing as usize, "NSF songs").map(|i| i as u8)
 }
 
 struct CmdSink {
@@ -1250,6 +1262,7 @@ fn hold(b: &mut Buttons, mode: u32, mut stopped: bool) -> Option<Ctl> {
 const AUTO_NEXT_S: u32 = 180;
 
 /// Общий цикл NSF/GBS/SID: вверх/вниз — подпесни, остальное — transport.
+/// `song_select` заменяет файловый браузер нумерованным списком подпесен NSF.
 /// `start_song` полностью перезапускает воспроизведение (данные уже
 /// в PSRAM, перегенерируется только стаб), `draw` рисует экран.
 fn song_loop(
@@ -1257,6 +1270,7 @@ fn song_loop(
     start: u8,
     mode: u32,
     pl: &PlayCtx,
+    song_select: bool,
     lens: &[u32],
     gb_diag: bool,
     mut start_song: impl FnMut(u8),
@@ -1292,6 +1306,16 @@ fn song_loop(
                 Some(ctl) => return ctl,
                 None => {}
             }
+        } else if edge & BTN_SEL != 0 && song_select && num_songs > 1 {
+            ctrl_mode(mode); ctrl_pause(true);
+            let r = nsf_song_browser(&mut b, song, num_songs);
+            ctrl_pause(false);
+            if let Some(selected) = r {
+                song = selected;
+                start_song(song);
+            }
+            draw(song);
+            shown_s = u32::MAX;
         } else if edge & BTN_SEL != 0 && pl.list.len() > 1 {
             ctrl_mode(mode); ctrl_pause(true);
             let r = browser(&mut b, pl);
@@ -1426,7 +1450,7 @@ fn nsf_play(data: &[u8], pl: &PlayCtx) -> Ctl {
         );
     };
 
-    song_loop(num_songs, song, mode, pl, &[], false, move |s| {
+    song_loop(num_songs, song, mode, pl, true, &[], false, move |s| {
         // Стаб: SEI, банки (если надо), A=песня X=0(NTSC) Y=0, JSR INIT,
         // цикл по play-тику ($5FF0), JSR PLAY
         let mut stub: alloc::vec::Vec<u8> = alloc::vec::Vec::new();
@@ -1590,7 +1614,7 @@ fn gbs_play(data: &[u8], pl: &PlayCtx) -> Ctl {
         );
     };
 
-    song_loop(num_songs, song, 0xC, pl, &[], true, move |s| {
+    song_loop(num_songs, song, 0xC, pl, false, &[], true, move |s| {
         // Стаб: $00-$60 — RST/IRQ-трамплины JP LOAD+n (GBS-спека: драйверы
         // зовут RST как подпрограммы по LOAD+n — Metal Masters и др.);
         // тело на $00A0 (бут-инъекция железа приводит PC туда с $0000)
@@ -1802,7 +1826,7 @@ fn sid_play(data: &[u8], pl: &PlayCtx) -> Ctl {
         );
     };
 
-    song_loop(num_songs, start_song, 0x14, pl, &lens, false, move |s| {
+    song_loop(num_songs, start_song, 0x14, pl, false, &lens, false, move |s| {
         ctrl_mode(0); // остановить CPU
 
         // чистый образ: нули + данные + стаб + векторы
@@ -2832,10 +2856,10 @@ fn vgm_play(staged: &[u8], pl: &PlayCtx) -> Ctl {
     if let Err(problem) = support::check(core_kind(), &header.clocks) {
         return match problem {
             support::Problem::NeedArcade(chip) => {
-                error_wait2("wrong core", "open in PocketVGMArcade", chip)
+                error_wait2("wrong core", "Open in Arcade core of PocketVGM", chip)
             }
             support::Problem::NeedConsole(chip) => {
-                error_wait2("wrong core", "open in PocketVGM Console", chip)
+                error_wait2("wrong core", "Open in Console core of PocketVGM", chip)
             }
             support::Problem::SplitCores => {
                 error_wait2("VGM", "needs Console + Arcade chips", "no single core can play it")
