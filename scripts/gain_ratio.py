@@ -38,7 +38,6 @@ import ab_compare as ab
 
 ROOT = Path(__file__).resolve().parent.parent
 TB = ROOT / "sim" / "chipbox_tb" / "chipbox_tb"
-VGM2WAV = Path("/tmp/claude-0/-root-projects-m4pocket/97251955-7e25-4876-af9f-36e8651343cd/scratchpad/libvgm/build/bin/vgm2wav")
 TMP = Path(tempfile.gettempdir())
 
 SEG = 1.0  # секунд на отрезок
@@ -267,15 +266,16 @@ def main():
         sys.exit(f"известны: {', '.join(BUILDERS)}")
     if not TB.exists():
         sys.exit(f"нет стенда {TB}; make -C sim/chipbox_tb CLK=57120000")
-    ref_bin = next((p for p in (VGM2WAV, TMP / "libvgm" / "build" / "bin" / "vgm2wav")
-                    if p.exists()), None)
+    ref_bin = TMP / "libvgm" / "build" / "bin" / "vgm2wav"
+    if not ref_bin.exists():
+        ref_bin = None
     if ref_bin is None:
         # тот же поиск, что у ab_suite (ставит libvgm рядом с корнем)
         import ab_suite
         ab_suite.find_tools()
         ref_bin = Path(ab_suite.VGM2WAV) if ab_suite.VGM2WAV else None
     if ref_bin is None:
-        sys.exit("не найден vgm2wav; путь задаётся в шапке скрипта")
+        sys.exit("не найден vgm2wav; сборка описана в scripts/ab_compare.py")
 
     print(f"{'уровень':8} {'чип A':>10} {'чип B':>10}   отношение A/B")
     print(f"{'':8} {'':>10} {'':>10}   эталон   наше   поправка")

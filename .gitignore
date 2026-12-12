@@ -3,7 +3,6 @@ sim/vgmplay/obj_dir/
 sim/vgmplay/vgmplay
 vgmrips/
 *.wav
-.claude/
 sim/*/obj_dir/
 sim/chipbox_tb/chipbox_tb
 sim/chipbox_tb/chipbox_tb_8m
@@ -11,7 +10,6 @@ sim/chipbox_tb_8m
 sim/chipbox_tb/.clk-*
 sim/sid_tb/sid_tb
 Test/
-CLAUDE.md
 screenshots/
 __pycache__/
 sim/opl3_tb/opl3_tb
