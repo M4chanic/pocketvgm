@@ -1,0 +1,6 @@
+migen @ git+https://github.com/m-labs/migen@ccaee68e14d3636e1d8fb2e0864dd89b1b1f7384
+litedram @ git+https://github.com/enjoy-digital/litedram@4dec1150237494eb6a5ad5a982ec23a423975c5b
+litex @ git+https://github.com/agg23/litex-pocket@6be96f76d141734662429de2fb8626aa54aaab7e
+pythondata-cpu-vexriscv_smp @ git+https://github.com/litex-hub/pythondata-cpu-vexriscv_smp@9da054f1d3aa73e20dfa570619e84e858fcb8687
+pythondata-software-picolibc @ git+https://github.com/litex-hub/pythondata-software-picolibc@a5e11229885a87083ec54034f8d693ba52ea2718
+pythondata-software-compiler_rt @ git+https://github.com/litex-hub/pythondata-software-compiler_rt@fcb03245613ccf3079cc833a701f13d0beaae09d

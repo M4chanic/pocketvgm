@@ -9,7 +9,7 @@
 // Filename   : litex.v
 // Device     : 5CEBA4F23C8
 // LiteX sha1 : bf081324
-// Date       : 2023-12-02 17:10:47
+// Date       : 2026-12-12 13:24:55
 //------------------------------------------------------------------------------
 
 `timescale 1ns / 1ps
@@ -233,6 +233,7 @@ BaseSoC
 └─── apf_interact (APFInteract)
 └─── apf_rtc (APFRTC)
 └─── apf_video (APFVideo)
+│    └─── underflow_pulse (_VideoUnderflowToggle)
 └─── jtag_uart_phy (JTAGPHY)
 │    └─── jtag (AlteraJTAG)
 │    │    └─── tap_fsm (JTAGTAPFSM)
@@ -317,6 +318,7 @@ BaseSoC
 │    │    └─── csrstatus_2* (CSRStatus)
 │    └─── csrbank_6* (CSRBank)
 │    │    └─── csrstatus_0* (CSRStatus)
+│    │    └─── csrstatus_1* (CSRStatus)
 │    └─── csrbank_7* (CSRBank)
 │    │    └─── csrstorage_0* (CSRStorage)
 │    │    └─── csrstorage_1* (CSRStorage)
@@ -372,8 +374,8 @@ BaseSoC
 │    │    └─── csrstorage_8* (CSRStorage)
 └─── csr_interconnect (InterconnectShared)
 └─── [DFF]
-└─── [DFF]
 └─── [ALTDDIO_OUT]
+└─── [DFF]
 * : Generated name.
 []: BlackBox.
 */
@@ -393,17 +395,6 @@ wire          apf_bridge_master_err;
 wire    [3:0] apf_bridge_master_sel;
 wire          apf_bridge_master_stb;
 wire          apf_bridge_master_we;
-reg           apfid_re = 1'd0;
-wire   [63:0] apfid_status;
-wire          apfid_we;
-reg    [29:0] apfvideo_frame_counter = 30'd0;
-reg           apfvideo_prev_vblank_triggered = 1'd0;
-reg           apfvideo_re = 1'd0;
-reg    [31:0] apfvideo_status = 32'd0;
-reg           apfvideo_vblank = 1'd0;
-reg           apfvideo_vblank_status = 1'd0;
-reg           apfvideo_vblank_triggered = 1'd0;
-wire          apfvideo_we;
 reg     [1:0] array_muxed0 = 2'd0;
 reg    [12:0] array_muxed1 = 13'd0;
 reg           array_muxed10 = 1'd0;
@@ -1826,7 +1817,7 @@ wire   [15:0] basesoc_videoframebuffer_conv_source_source_payload_data;
 wire          basesoc_videoframebuffer_conv_source_source_ready;
 wire          basesoc_videoframebuffer_conv_source_source_valid;
 wire          basesoc_videoframebuffer_dma_enable;
-reg    [13:0] basesoc_videoframebuffer_dma_fifo_consume = 14'd0;
+reg    [11:0] basesoc_videoframebuffer_dma_fifo_consume = 12'd0;
 wire          basesoc_videoframebuffer_dma_fifo_do_read;
 wire          basesoc_videoframebuffer_dma_fifo_fifo_in_first;
 wire          basesoc_videoframebuffer_dma_fifo_fifo_in_last;
@@ -1834,10 +1825,10 @@ wire   [31:0] basesoc_videoframebuffer_dma_fifo_fifo_in_payload_data;
 wire          basesoc_videoframebuffer_dma_fifo_fifo_out_first;
 wire          basesoc_videoframebuffer_dma_fifo_fifo_out_last;
 wire   [31:0] basesoc_videoframebuffer_dma_fifo_fifo_out_payload_data;
-reg    [14:0] basesoc_videoframebuffer_dma_fifo_level0 = 15'd0;
-wire   [14:0] basesoc_videoframebuffer_dma_fifo_level1;
-reg    [13:0] basesoc_videoframebuffer_dma_fifo_produce = 14'd0;
-wire   [13:0] basesoc_videoframebuffer_dma_fifo_rdport_adr;
+reg    [12:0] basesoc_videoframebuffer_dma_fifo_level0 = 13'd0;
+wire   [12:0] basesoc_videoframebuffer_dma_fifo_level1;
+reg    [11:0] basesoc_videoframebuffer_dma_fifo_produce = 12'd0;
+wire   [11:0] basesoc_videoframebuffer_dma_fifo_rdport_adr;
 wire   [33:0] basesoc_videoframebuffer_dma_fifo_rdport_dat_r;
 wire          basesoc_videoframebuffer_dma_fifo_rdport_re;
 wire          basesoc_videoframebuffer_dma_fifo_re;
@@ -1859,11 +1850,11 @@ wire          basesoc_videoframebuffer_dma_fifo_syncfifo_re;
 wire          basesoc_videoframebuffer_dma_fifo_syncfifo_readable;
 wire          basesoc_videoframebuffer_dma_fifo_syncfifo_we;
 wire          basesoc_videoframebuffer_dma_fifo_syncfifo_writable;
-reg    [13:0] basesoc_videoframebuffer_dma_fifo_wrport_adr = 14'd0;
+reg    [11:0] basesoc_videoframebuffer_dma_fifo_wrport_adr = 12'd0;
 wire   [33:0] basesoc_videoframebuffer_dma_fifo_wrport_dat_r;
 wire   [33:0] basesoc_videoframebuffer_dma_fifo_wrport_dat_w;
 wire          basesoc_videoframebuffer_dma_fifo_wrport_we;
-reg    [13:0] basesoc_videoframebuffer_dma_res_fifo_consume = 14'd0;
+reg    [11:0] basesoc_videoframebuffer_dma_res_fifo_consume = 12'd0;
 wire          basesoc_videoframebuffer_dma_res_fifo_do_read;
 wire          basesoc_videoframebuffer_dma_res_fifo_fifo_in_first;
 wire          basesoc_videoframebuffer_dma_res_fifo_fifo_in_last;
@@ -1871,9 +1862,9 @@ wire          basesoc_videoframebuffer_dma_res_fifo_fifo_in_payload_dummy;
 wire          basesoc_videoframebuffer_dma_res_fifo_fifo_out_first;
 wire          basesoc_videoframebuffer_dma_res_fifo_fifo_out_last;
 wire          basesoc_videoframebuffer_dma_res_fifo_fifo_out_payload_dummy;
-reg    [14:0] basesoc_videoframebuffer_dma_res_fifo_level = 15'd0;
-reg    [13:0] basesoc_videoframebuffer_dma_res_fifo_produce = 14'd0;
-wire   [13:0] basesoc_videoframebuffer_dma_res_fifo_rdport_adr;
+reg    [12:0] basesoc_videoframebuffer_dma_res_fifo_level = 13'd0;
+reg    [11:0] basesoc_videoframebuffer_dma_res_fifo_produce = 12'd0;
+wire   [11:0] basesoc_videoframebuffer_dma_res_fifo_rdport_adr;
 wire    [2:0] basesoc_videoframebuffer_dma_res_fifo_rdport_dat_r;
 reg           basesoc_videoframebuffer_dma_res_fifo_replace = 1'd0;
 reg           basesoc_videoframebuffer_dma_res_fifo_sink_first = 1'd0;
@@ -1892,7 +1883,7 @@ wire          basesoc_videoframebuffer_dma_res_fifo_syncfifo_re;
 wire          basesoc_videoframebuffer_dma_res_fifo_syncfifo_readable;
 wire          basesoc_videoframebuffer_dma_res_fifo_syncfifo_we;
 wire          basesoc_videoframebuffer_dma_res_fifo_syncfifo_writable;
-reg    [13:0] basesoc_videoframebuffer_dma_res_fifo_wrport_adr = 14'd0;
+reg    [11:0] basesoc_videoframebuffer_dma_res_fifo_wrport_adr = 12'd0;
 wire    [2:0] basesoc_videoframebuffer_dma_res_fifo_wrport_dat_r;
 wire    [2:0] basesoc_videoframebuffer_dma_res_fifo_wrport_dat_w;
 wire          basesoc_videoframebuffer_dma_res_fifo_wrport_we;
@@ -1906,8 +1897,8 @@ wire   [31:0] basesoc_videoframebuffer_dma_source_source_payload_data;
 wire          basesoc_videoframebuffer_dma_source_source_ready;
 reg           basesoc_videoframebuffer_dma_source_source_valid = 1'd0;
 reg           basesoc_videoframebuffer_first = 1'd0;
-reg           basesoc_videoframebuffer_first_resetinserter_next_value = 1'd0;
-reg           basesoc_videoframebuffer_first_resetinserter_next_value_ce = 1'd0;
+reg           basesoc_videoframebuffer_first_resetinserter_next_value1 = 1'd0;
+reg           basesoc_videoframebuffer_first_resetinserter_next_value_ce1 = 1'd0;
 wire          basesoc_videoframebuffer_fsm_reset;
 wire   [23:0] basesoc_videoframebuffer_litedramdmareader_base;
 reg           basesoc_videoframebuffer_litedramdmareader_base_re = 1'd0;
@@ -1933,6 +1924,9 @@ wire          basesoc_videoframebuffer_litedramdmareader_reset;
 reg     [1:0] basesoc_videoframebuffer_litedramdmareader_state = 2'd0;
 reg           basesoc_videoframebuffer_resetinserter_next_state = 1'd0;
 reg           basesoc_videoframebuffer_resetinserter_state = 1'd0;
+reg           basesoc_videoframebuffer_running = 1'd0;
+reg           basesoc_videoframebuffer_running_resetinserter_next_value0 = 1'd0;
+reg           basesoc_videoframebuffer_running_resetinserter_next_value_ce0 = 1'd0;
 reg           basesoc_videoframebuffer_source_first = 1'd0;
 reg           basesoc_videoframebuffer_source_last = 1'd0;
 wire    [7:0] basesoc_videoframebuffer_source_payload_b;
@@ -2418,6 +2412,10 @@ reg           csr_bankarray_csrbank5_unix_seconds_re = 1'd0;
 wire   [31:0] csr_bankarray_csrbank5_unix_seconds_w;
 reg           csr_bankarray_csrbank5_unix_seconds_we = 1'd0;
 wire          csr_bankarray_csrbank6_sel;
+wire   [31:0] csr_bankarray_csrbank6_underflow_count_r;
+reg           csr_bankarray_csrbank6_underflow_count_re = 1'd0;
+wire   [31:0] csr_bankarray_csrbank6_underflow_count_w;
+reg           csr_bankarray_csrbank6_underflow_count_we = 1'd0;
 wire   [31:0] csr_bankarray_csrbank6_video_r;
 reg           csr_bankarray_csrbank6_video_re = 1'd0;
 wire   [31:0] csr_bankarray_csrbank6_video_w;
@@ -2693,6 +2691,7 @@ wire   [31:0] file_size_r;
 reg           file_size_re = 1'd0;
 wire   [31:0] file_size_w;
 reg           file_size_we = 1'd0;
+reg    [29:0] frame_counter = 30'd0;
 reg           full_rate_phy_dfi_p0_act_n = 1'd1;
 reg    [12:0] full_rate_phy_dfi_p0_address = 13'd0;
 reg     [1:0] full_rate_phy_dfi_p0_bank = 2'd0;
@@ -2801,16 +2800,18 @@ reg     [2:0] multiregimpl10_regs0 = 3'd0;
 reg     [2:0] multiregimpl10_regs1 = 3'd0;
 reg           multiregimpl11_regs0 = 1'd0;
 reg           multiregimpl11_regs1 = 1'd0;
-reg     [2:0] multiregimpl12_regs0 = 3'd0;
-reg     [2:0] multiregimpl12_regs1 = 3'd0;
+reg           multiregimpl12_regs0 = 1'd0;
+reg           multiregimpl12_regs1 = 1'd0;
 reg     [2:0] multiregimpl13_regs0 = 3'd0;
 reg     [2:0] multiregimpl13_regs1 = 3'd0;
 reg     [2:0] multiregimpl14_regs0 = 3'd0;
 reg     [2:0] multiregimpl14_regs1 = 3'd0;
 reg     [2:0] multiregimpl15_regs0 = 3'd0;
 reg     [2:0] multiregimpl15_regs1 = 3'd0;
-reg           multiregimpl16_regs0 = 1'd0;
-reg           multiregimpl16_regs1 = 1'd0;
+reg     [2:0] multiregimpl16_regs0 = 3'd0;
+reg     [2:0] multiregimpl16_regs1 = 3'd0;
+reg           multiregimpl17_regs0 = 1'd0;
+reg           multiregimpl17_regs1 = 1'd0;
 reg    [11:0] multiregimpl1_regs0 = 12'd0;
 reg    [11:0] multiregimpl1_regs1 = 12'd0;
 reg    [11:0] multiregimpl2_regs0 = 12'd0;
@@ -2839,9 +2840,11 @@ reg           phase_sys2x = 1'd0;
 reg           playback_en_re = 1'd0;
 reg           playback_en_storage = 1'd0;
 reg           prev_complete_trigger = 1'd0;
+reg           prev_vblank_triggered = 1'd0;
 reg           ram_data_address_re = 1'd0;
 reg    [31:0] ram_data_address_storage = 32'd0;
 reg    [15:0] rddata_d = 16'd0;
+reg           re = 1'd0;
 wire    [1:0] request;
 wire          request_getfile_r;
 reg           request_getfile_re = 1'd0;
@@ -2916,6 +2919,7 @@ reg     [6:0] slave_sel = 7'd0;
 reg     [6:0] slave_sel_r = 7'd0;
 reg           slot_id_re = 1'd0;
 reg    [15:0] slot_id_storage = 16'd0;
+wire   [63:0] status;
 reg           status_re = 1'd0;
 reg           status_status = 1'd0;
 wire          status_we;
@@ -2935,14 +2939,28 @@ reg           t_array_muxed5 = 1'd0;
 reg           time_bcd_re = 1'd0;
 wire   [31:0] time_bcd_status;
 wire          time_bcd_we;
+reg           toggle0 = 1'd0;
+wire          toggle1;
+reg           toggle_d = 1'd0;
 reg           transfer_length_re = 1'd0;
 reg    [31:0] transfer_length_storage = 32'd0;
+wire          underflow;
+reg           underflow_count_re = 1'd0;
+reg    [31:0] underflow_count_status = 32'd0;
+wire          underflow_count_we;
 reg           unix_seconds_re = 1'd0;
 wire   [31:0] unix_seconds_status;
 wire          unix_seconds_we;
+reg           vblank = 1'd0;
+reg           vblank_status = 1'd0;
+reg           vblank_triggered = 1'd0;
 wire          vid_clk;
 reg           vid_rst = 1'd0;
+reg           video_re = 1'd0;
+reg    [31:0] video_status = 32'd0;
+wire          video_we;
 wire          wait_1;
+wire          we;
 reg           wr_data_en_d = 1'd0;
 
 //------------------------------------------------------------------------------
@@ -4743,7 +4761,7 @@ assign basesoc_videoframebuffer_cdc_sink_sink_payload_data = basesoc_videoframeb
 assign basesoc_videoframebuffer_source_payload_r = {basesoc_videoframebuffer_cdc_source_source_payload_data[15:11], basesoc_videoframebuffer0};
 assign basesoc_videoframebuffer_source_payload_g = {basesoc_videoframebuffer_cdc_source_source_payload_data[10:5], basesoc_videoframebuffer1};
 assign basesoc_videoframebuffer_source_payload_b = {basesoc_videoframebuffer_cdc_source_source_payload_data[4:0], basesoc_videoframebuffer2};
-assign basesoc_videoframebuffer_underflow = (~basesoc_videoframebuffer_source_valid);
+assign basesoc_videoframebuffer_underflow = (((basesoc_videoframebuffer_running & basesoc_videoframebuffer_vtg_sink_valid) & basesoc_videoframebuffer_vtg_sink_payload_de) & (~basesoc_videoframebuffer_source_valid));
 assign basesoc_litedramcrossbar_cmd_payload_we = 1'd0;
 assign basesoc_litedramcrossbar_cmd_payload_addr = basesoc_videoframebuffer_dma_sink_sink_payload_address;
 assign basesoc_litedramcrossbar_cmd_last = basesoc_videoframebuffer_dma_sink_sink_last;
@@ -4786,7 +4804,7 @@ assign basesoc_videoframebuffer_dma_res_fifo_source_last = basesoc_videoframebuf
 assign basesoc_videoframebuffer_dma_res_fifo_source_payload_dummy = basesoc_videoframebuffer_dma_res_fifo_fifo_out_payload_dummy;
 assign basesoc_videoframebuffer_dma_res_fifo_syncfifo_re = basesoc_videoframebuffer_dma_res_fifo_source_ready;
 always @(*) begin
-    basesoc_videoframebuffer_dma_res_fifo_wrport_adr <= 14'd0;
+    basesoc_videoframebuffer_dma_res_fifo_wrport_adr <= 12'd0;
     if (basesoc_videoframebuffer_dma_res_fifo_replace) begin
         basesoc_videoframebuffer_dma_res_fifo_wrport_adr <= (basesoc_videoframebuffer_dma_res_fifo_produce - 1'd1);
     end else begin
@@ -4798,7 +4816,7 @@ assign basesoc_videoframebuffer_dma_res_fifo_wrport_we = (basesoc_videoframebuff
 assign basesoc_videoframebuffer_dma_res_fifo_do_read = (basesoc_videoframebuffer_dma_res_fifo_syncfifo_readable & basesoc_videoframebuffer_dma_res_fifo_syncfifo_re);
 assign basesoc_videoframebuffer_dma_res_fifo_rdport_adr = basesoc_videoframebuffer_dma_res_fifo_consume;
 assign basesoc_videoframebuffer_dma_res_fifo_syncfifo_dout = basesoc_videoframebuffer_dma_res_fifo_rdport_dat_r;
-assign basesoc_videoframebuffer_dma_res_fifo_syncfifo_writable = (basesoc_videoframebuffer_dma_res_fifo_level != 15'd16384);
+assign basesoc_videoframebuffer_dma_res_fifo_syncfifo_writable = (basesoc_videoframebuffer_dma_res_fifo_level != 13'd4096);
 assign basesoc_videoframebuffer_dma_res_fifo_syncfifo_readable = (basesoc_videoframebuffer_dma_res_fifo_level != 1'd0);
 assign basesoc_videoframebuffer_dma_fifo_syncfifo_din = {basesoc_videoframebuffer_dma_fifo_fifo_in_last, basesoc_videoframebuffer_dma_fifo_fifo_in_first, basesoc_videoframebuffer_dma_fifo_fifo_in_payload_data};
 assign {basesoc_videoframebuffer_dma_fifo_fifo_out_last, basesoc_videoframebuffer_dma_fifo_fifo_out_first, basesoc_videoframebuffer_dma_fifo_fifo_out_payload_data} = basesoc_videoframebuffer_dma_fifo_syncfifo_dout;
@@ -4815,7 +4833,7 @@ assign basesoc_videoframebuffer_dma_fifo_re = basesoc_videoframebuffer_dma_fifo_
 assign basesoc_videoframebuffer_dma_fifo_syncfifo_re = (basesoc_videoframebuffer_dma_fifo_syncfifo_readable & ((~basesoc_videoframebuffer_dma_fifo_readable) | basesoc_videoframebuffer_dma_fifo_re));
 assign basesoc_videoframebuffer_dma_fifo_level1 = (basesoc_videoframebuffer_dma_fifo_level0 + basesoc_videoframebuffer_dma_fifo_readable);
 always @(*) begin
-    basesoc_videoframebuffer_dma_fifo_wrport_adr <= 14'd0;
+    basesoc_videoframebuffer_dma_fifo_wrport_adr <= 12'd0;
     if (basesoc_videoframebuffer_dma_fifo_replace) begin
         basesoc_videoframebuffer_dma_fifo_wrport_adr <= (basesoc_videoframebuffer_dma_fifo_produce - 1'd1);
     end else begin
@@ -4828,7 +4846,7 @@ assign basesoc_videoframebuffer_dma_fifo_do_read = (basesoc_videoframebuffer_dma
 assign basesoc_videoframebuffer_dma_fifo_rdport_adr = basesoc_videoframebuffer_dma_fifo_consume;
 assign basesoc_videoframebuffer_dma_fifo_syncfifo_dout = basesoc_videoframebuffer_dma_fifo_rdport_dat_r;
 assign basesoc_videoframebuffer_dma_fifo_rdport_re = basesoc_videoframebuffer_dma_fifo_do_read;
-assign basesoc_videoframebuffer_dma_fifo_syncfifo_writable = (basesoc_videoframebuffer_dma_fifo_level0 != 15'd16384);
+assign basesoc_videoframebuffer_dma_fifo_syncfifo_writable = (basesoc_videoframebuffer_dma_fifo_level0 != 13'd4096);
 assign basesoc_videoframebuffer_dma_fifo_syncfifo_readable = (basesoc_videoframebuffer_dma_fifo_level0 != 1'd0);
 always @(*) begin
     basesoc_videoframebuffer_dma_sink_sink_last <= 1'd0;
@@ -4941,9 +4959,11 @@ end
 assign basesoc_videoframebuffer_cdc_cdc_graycounter1_q_next = (basesoc_videoframebuffer_cdc_cdc_graycounter1_q_next_binary ^ basesoc_videoframebuffer_cdc_cdc_graycounter1_q_next_binary[2:1]);
 always @(*) begin
     basesoc_videoframebuffer_cdc_source_source_ready <= 1'd0;
-    basesoc_videoframebuffer_first_resetinserter_next_value <= 1'd0;
-    basesoc_videoframebuffer_first_resetinserter_next_value_ce <= 1'd0;
+    basesoc_videoframebuffer_first_resetinserter_next_value1 <= 1'd0;
+    basesoc_videoframebuffer_first_resetinserter_next_value_ce1 <= 1'd0;
     basesoc_videoframebuffer_resetinserter_next_state <= 1'd0;
+    basesoc_videoframebuffer_running_resetinserter_next_value0 <= 1'd0;
+    basesoc_videoframebuffer_running_resetinserter_next_value_ce0 <= 1'd0;
     basesoc_videoframebuffer_source_payload_de <= 1'd0;
     basesoc_videoframebuffer_source_payload_hsync <= 1'd0;
     basesoc_videoframebuffer_source_payload_vsync <= 1'd0;
@@ -4953,6 +4973,8 @@ always @(*) begin
     case (basesoc_videoframebuffer_resetinserter_state)
         1'd1: begin
             basesoc_videoframebuffer_vtg_sink_ready <= 1'd1;
+            basesoc_videoframebuffer_running_resetinserter_next_value0 <= 1'd1;
+            basesoc_videoframebuffer_running_resetinserter_next_value_ce0 <= 1'd1;
             if ((basesoc_videoframebuffer_vtg_sink_valid & basesoc_videoframebuffer_vtg_sink_payload_de)) begin
                 basesoc_videoframebuffer_source_valid <= basesoc_videoframebuffer_cdc_source_source_valid;
                 basesoc_videoframebuffer_cdc_source_source_ready <= basesoc_videoframebuffer_source_ready;
@@ -4961,8 +4983,8 @@ always @(*) begin
                 end
                 basesoc_videoframebuffer_vtg_sink_ready <= (basesoc_videoframebuffer_source_valid & basesoc_videoframebuffer_source_ready);
                 if ((basesoc_videoframebuffer_cdc_source_source_valid & basesoc_videoframebuffer_cdc_source_source_last)) begin
-                    basesoc_videoframebuffer_first_resetinserter_next_value <= 1'd0;
-                    basesoc_videoframebuffer_first_resetinserter_next_value_ce <= 1'd1;
+                    basesoc_videoframebuffer_first_resetinserter_next_value1 <= 1'd0;
+                    basesoc_videoframebuffer_first_resetinserter_next_value_ce1 <= 1'd1;
                     basesoc_videoframebuffer_resetinserter_next_state <= 1'd0;
                 end
             end
@@ -4972,10 +4994,12 @@ always @(*) begin
         end
         default: begin
             basesoc_videoframebuffer_vtg_sink_ready <= 1'd1;
+            basesoc_videoframebuffer_running_resetinserter_next_value0 <= 1'd0;
+            basesoc_videoframebuffer_running_resetinserter_next_value_ce0 <= 1'd1;
             if (basesoc_videoframebuffer_fsm_reset) begin
                 basesoc_videoframebuffer_vtg_sink_ready <= 1'd0;
-                basesoc_videoframebuffer_first_resetinserter_next_value <= 1'd1;
-                basesoc_videoframebuffer_first_resetinserter_next_value_ce <= 1'd1;
+                basesoc_videoframebuffer_first_resetinserter_next_value1 <= 1'd1;
+                basesoc_videoframebuffer_first_resetinserter_next_value_ce1 <= 1'd1;
             end
             if ((basesoc_videoframebuffer_vtg_sink_valid & basesoc_videoframebuffer_vtg_sink_last)) begin
                 basesoc_videoframebuffer_resetinserter_next_state <= 1'd1;
@@ -5003,7 +5027,7 @@ assign file_size_w = apf_bridge_file_size;
 assign apf_bridge_file_size_wr = file_size_re;
 assign apf_bridge_new_file_size_data = file_size_r;
 assign current_address_status = apf_bridge_current_address;
-assign apfid_status = apf_id_chip_id;
+assign status = apf_id_chip_id;
 assign cont1_key_status = apf_input_cont1_key;
 assign cont2_key_status = apf_input_cont2_key;
 assign cont3_key_status = apf_input_cont3_key;
@@ -5035,6 +5059,7 @@ assign csr15_interact_csr_w = interact_storage15;
 assign unix_seconds_status = apf_rtc_unix_seconds;
 assign date_bcd_status = apf_rtc_date_bcd;
 assign time_bcd_status = apf_rtc_time_bcd;
+assign underflow = basesoc_videoframebuffer_underflow;
 assign jtag_clk = basesoc_jtag_uart_phy_jtag_tck;
 assign basesoc_jtag_uart_phy_tx_cdc_sink_valid = basesoc_jtag_uart_phy_sink_sink_valid;
 assign basesoc_jtag_uart_phy_tx_cdc_sink_first = basesoc_jtag_uart_phy_sink_sink_first;
@@ -5829,9 +5854,9 @@ always @(*) begin
         csr_bankarray_csrbank2_id0_we <= (~csr_bankarray_interface2_bank_bus_we);
     end
 end
-assign csr_bankarray_csrbank2_id1_w = apfid_status[63:32];
-assign csr_bankarray_csrbank2_id0_w = apfid_status[31:0];
-assign apfid_we = csr_bankarray_csrbank2_id0_we;
+assign csr_bankarray_csrbank2_id1_w = status[63:32];
+assign csr_bankarray_csrbank2_id0_w = status[31:0];
+assign we = csr_bankarray_csrbank2_id0_we;
 assign csr_bankarray_csrbank3_sel = (csr_bankarray_interface3_bank_bus_adr[13:9] == 2'd3);
 assign csr_bankarray_csrbank3_cont1_key_r = csr_bankarray_interface3_bank_bus_dat_w[31:0];
 always @(*) begin
@@ -6330,14 +6355,25 @@ always @(*) begin
         csr_bankarray_csrbank6_video_we <= (~csr_bankarray_interface6_bank_bus_we);
     end
 end
+assign csr_bankarray_csrbank6_underflow_count_r = csr_bankarray_interface6_bank_bus_dat_w[31:0];
 always @(*) begin
-    apfvideo_status <= 32'd0;
-    apfvideo_status[0] <= apfvideo_vblank_status;
-    apfvideo_status[1] <= apfvideo_vblank_triggered;
-    apfvideo_status[31:2] <= apfvideo_frame_counter;
+    csr_bankarray_csrbank6_underflow_count_re <= 1'd0;
+    csr_bankarray_csrbank6_underflow_count_we <= 1'd0;
+    if ((csr_bankarray_csrbank6_sel & (csr_bankarray_interface6_bank_bus_adr[8:0] == 1'd1))) begin
+        csr_bankarray_csrbank6_underflow_count_re <= csr_bankarray_interface6_bank_bus_we;
+        csr_bankarray_csrbank6_underflow_count_we <= (~csr_bankarray_interface6_bank_bus_we);
+    end
 end
-assign csr_bankarray_csrbank6_video_w = apfvideo_status[31:0];
-assign apfvideo_we = csr_bankarray_csrbank6_video_we;
+always @(*) begin
+    video_status <= 32'd0;
+    video_status[0] <= vblank_status;
+    video_status[1] <= vblank_triggered;
+    video_status[31:2] <= frame_counter;
+end
+assign csr_bankarray_csrbank6_video_w = video_status[31:0];
+assign video_we = csr_bankarray_csrbank6_video_we;
+assign csr_bankarray_csrbank6_underflow_count_w = underflow_count_status[31:0];
+assign underflow_count_we = csr_bankarray_csrbank6_underflow_count_we;
 assign csr_bankarray_csrbank7_sel = (csr_bankarray_interface7_bank_bus_adr[13:9] == 3'd7);
 assign csr_bankarray_csrbank7_reset0_r = csr_bankarray_interface7_bank_bus_dat_w[1:0];
 always @(*) begin
@@ -7807,11 +7843,12 @@ assign basesoc_vtg_vscan = multiregimpl8_regs1;
 assign basesoc_videoframebuffer_cdc_cdc_produce_rdomain = multiregimpl9_regs1;
 assign basesoc_videoframebuffer_cdc_cdc_consume_wdomain = multiregimpl10_regs1;
 assign basesoc_videoframebuffer_fsm_reset = multiregimpl11_regs1;
-assign basesoc_jtag_uart_phy_tx_cdc_produce_rdomain = multiregimpl12_regs1;
-assign basesoc_jtag_uart_phy_tx_cdc_consume_wdomain = multiregimpl13_regs1;
-assign basesoc_jtag_uart_phy_rx_cdc_produce_rdomain = multiregimpl14_regs1;
-assign basesoc_jtag_uart_phy_rx_cdc_consume_wdomain = multiregimpl15_regs1;
-assign basesoc_rx_rx = multiregimpl16_regs1;
+assign toggle1 = multiregimpl12_regs1;
+assign basesoc_jtag_uart_phy_tx_cdc_produce_rdomain = multiregimpl13_regs1;
+assign basesoc_jtag_uart_phy_tx_cdc_consume_wdomain = multiregimpl14_regs1;
+assign basesoc_jtag_uart_phy_rx_cdc_produce_rdomain = multiregimpl15_regs1;
+assign basesoc_jtag_uart_phy_rx_cdc_consume_wdomain = multiregimpl16_regs1;
+assign basesoc_rx_rx = multiregimpl17_regs1;
 
 
 //------------------------------------------------------------------------------
@@ -7856,10 +7893,10 @@ always @(posedge jtag_clk) begin
         basesoc_jtagphy_alterajtag_state <= 4'd0;
         basesoc_jtagphy_resetinserter_state <= 2'd0;
     end
-    multiregimpl12_regs0 <= basesoc_jtag_uart_phy_tx_cdc_graycounter0_q;
-    multiregimpl12_regs1 <= multiregimpl12_regs0;
-    multiregimpl15_regs0 <= basesoc_jtag_uart_phy_rx_cdc_graycounter1_q;
-    multiregimpl15_regs1 <= multiregimpl15_regs0;
+    multiregimpl13_regs0 <= basesoc_jtag_uart_phy_tx_cdc_graycounter0_q;
+    multiregimpl13_regs1 <= multiregimpl13_regs0;
+    multiregimpl16_regs0 <= basesoc_jtag_uart_phy_rx_cdc_graycounter1_q;
+    multiregimpl16_regs1 <= multiregimpl16_regs0;
 end
 
 always @(posedge jtag_inv_clk) begin
@@ -9018,16 +9055,20 @@ always @(posedge sys_clk) begin
             apf_interact_q <= interact_storage15;
         end
     endcase
-    apfvideo_vblank <= (basesoc_vtg_source_payload_vcount >= 8'd240);
-    apfvideo_prev_vblank_triggered <= apfvideo_vblank;
-    if (apfvideo_we) begin
-        apfvideo_vblank_triggered <= 1'd0;
+    toggle_d <= toggle1;
+    if ((toggle1 != toggle_d)) begin
+        underflow_count_status <= (underflow_count_status + 1'd1);
     end
-    if ((apfvideo_vblank & (~apfvideo_prev_vblank_triggered))) begin
-        apfvideo_vblank_triggered <= 1'd1;
-        apfvideo_frame_counter <= (apfvideo_frame_counter + 1'd1);
+    vblank <= (basesoc_vtg_source_payload_vcount >= 8'd240);
+    prev_vblank_triggered <= vblank;
+    if (video_we) begin
+        vblank_triggered <= 1'd0;
     end
-    apfvideo_vblank_status <= apfvideo_vblank;
+    if ((vblank & (~prev_vblank_triggered))) begin
+        vblank_triggered <= 1'd1;
+        frame_counter <= (frame_counter + 1'd1);
+    end
+    vblank_status <= vblank;
     {basesoc_tx_tick, basesoc_tx_phase} <= 28'd150384008;
     if (basesoc_tx_enable) begin
         {basesoc_tx_tick, basesoc_tx_phase} <= (basesoc_tx_phase + 28'd150384008);
@@ -9215,7 +9256,7 @@ always @(posedge sys_clk) begin
             end
         endcase
     end
-    apfid_re <= csr_bankarray_csrbank2_id0_re;
+    re <= csr_bankarray_csrbank2_id0_re;
     csr_bankarray_interface3_bank_bus_dat_r <= 1'd0;
     if (csr_bankarray_csrbank3_sel) begin
         case (csr_bankarray_interface3_bank_bus_adr[8:0])
@@ -9409,9 +9450,13 @@ always @(posedge sys_clk) begin
             1'd0: begin
                 csr_bankarray_interface6_bank_bus_dat_r <= csr_bankarray_csrbank6_video_w;
             end
+            1'd1: begin
+                csr_bankarray_interface6_bank_bus_dat_r <= csr_bankarray_csrbank6_underflow_count_w;
+            end
         endcase
     end
-    apfvideo_re <= csr_bankarray_csrbank6_video_re;
+    video_re <= csr_bankarray_csrbank6_video_re;
+    underflow_count_re <= csr_bankarray_csrbank6_underflow_count_re;
     csr_bankarray_interface7_bank_bus_dat_r <= 1'd0;
     if (csr_bankarray_csrbank7_sel) begin
         case (csr_bankarray_interface7_bank_bus_adr[8:0])
@@ -9898,13 +9943,13 @@ always @(posedge sys_clk) begin
         basesoc_vtg_vsync_end_re <= 1'd0;
         basesoc_vtg_vscan_storage <= 12'd279;
         basesoc_vtg_vscan_re <= 1'd0;
-        basesoc_videoframebuffer_dma_res_fifo_level <= 15'd0;
-        basesoc_videoframebuffer_dma_res_fifo_produce <= 14'd0;
-        basesoc_videoframebuffer_dma_res_fifo_consume <= 14'd0;
+        basesoc_videoframebuffer_dma_res_fifo_level <= 13'd0;
+        basesoc_videoframebuffer_dma_res_fifo_produce <= 12'd0;
+        basesoc_videoframebuffer_dma_res_fifo_consume <= 12'd0;
         basesoc_videoframebuffer_dma_fifo_readable <= 1'd0;
-        basesoc_videoframebuffer_dma_fifo_level0 <= 15'd0;
-        basesoc_videoframebuffer_dma_fifo_produce <= 14'd0;
-        basesoc_videoframebuffer_dma_fifo_consume <= 14'd0;
+        basesoc_videoframebuffer_dma_fifo_level0 <= 13'd0;
+        basesoc_videoframebuffer_dma_fifo_produce <= 12'd0;
+        basesoc_videoframebuffer_dma_fifo_consume <= 12'd0;
         basesoc_videoframebuffer_litedramdmareader_base_storage <= 32'd1086324736;
         basesoc_videoframebuffer_litedramdmareader_base_re <= 1'd0;
         basesoc_videoframebuffer_litedramdmareader_length_storage <= 32'd127680;
@@ -9935,7 +9980,7 @@ always @(posedge sys_clk) begin
         current_address_re <= 1'd0;
         command_result_code_re <= 1'd0;
         prev_complete_trigger <= 1'd0;
-        apfid_re <= 1'd0;
+        re <= 1'd0;
         cont1_key_re <= 1'd0;
         cont2_key_re <= 1'd0;
         cont3_key_re <= 1'd0;
@@ -10000,12 +10045,15 @@ always @(posedge sys_clk) begin
         unix_seconds_re <= 1'd0;
         date_bcd_re <= 1'd0;
         time_bcd_re <= 1'd0;
-        apfvideo_vblank <= 1'd0;
-        apfvideo_vblank_status <= 1'd0;
-        apfvideo_vblank_triggered <= 1'd0;
-        apfvideo_frame_counter <= 30'd0;
-        apfvideo_re <= 1'd0;
-        apfvideo_prev_vblank_triggered <= 1'd0;
+        vblank <= 1'd0;
+        vblank_status <= 1'd0;
+        vblank_triggered <= 1'd0;
+        frame_counter <= 30'd0;
+        video_re <= 1'd0;
+        underflow_count_status <= 32'd0;
+        underflow_count_re <= 1'd0;
+        toggle_d <= 1'd0;
+        prev_vblank_triggered <= 1'd0;
         serial_tx <= 1'd1;
         basesoc_tx_tick <= 1'd0;
         basesoc_rx_tick <= 1'd0;
@@ -10074,8 +10122,10 @@ always @(posedge sys_clk) begin
     end
     multiregimpl10_regs0 <= basesoc_videoframebuffer_cdc_cdc_graycounter1_q;
     multiregimpl10_regs1 <= multiregimpl10_regs0;
-    multiregimpl16_regs0 <= serial_rx;
-    multiregimpl16_regs1 <= multiregimpl16_regs0;
+    multiregimpl12_regs0 <= toggle0;
+    multiregimpl12_regs1 <= multiregimpl12_regs0;
+    multiregimpl17_regs0 <= serial_rx;
+    multiregimpl17_regs1 <= multiregimpl17_regs0;
 end
 
 always @(posedge sys2x_clk) begin
@@ -10247,10 +10297,10 @@ always @(posedge sys_jtag_clk) begin
         basesoc_jtag_uart_phy_rx_cdc_graycounter1_q <= 3'd0;
         basesoc_jtag_uart_phy_rx_cdc_graycounter1_q_binary <= 3'd0;
     end
-    multiregimpl13_regs0 <= basesoc_jtag_uart_phy_tx_cdc_graycounter1_q;
-    multiregimpl13_regs1 <= multiregimpl13_regs0;
-    multiregimpl14_regs0 <= basesoc_jtag_uart_phy_rx_cdc_graycounter0_q;
+    multiregimpl14_regs0 <= basesoc_jtag_uart_phy_tx_cdc_graycounter1_q;
     multiregimpl14_regs1 <= multiregimpl14_regs0;
+    multiregimpl15_regs0 <= basesoc_jtag_uart_phy_rx_cdc_graycounter0_q;
+    multiregimpl15_regs1 <= multiregimpl15_regs0;
 end
 
 always @(posedge vid_clk) begin
@@ -10295,12 +10345,19 @@ always @(posedge vid_clk) begin
     basesoc_videoframebuffer_cdc_cdc_graycounter1_q_binary <= basesoc_videoframebuffer_cdc_cdc_graycounter1_q_next_binary;
     basesoc_videoframebuffer_cdc_cdc_graycounter1_q <= basesoc_videoframebuffer_cdc_cdc_graycounter1_q_next;
     basesoc_videoframebuffer_resetinserter_state <= basesoc_videoframebuffer_resetinserter_next_state;
-    if (basesoc_videoframebuffer_first_resetinserter_next_value_ce) begin
-        basesoc_videoframebuffer_first <= basesoc_videoframebuffer_first_resetinserter_next_value;
+    if (basesoc_videoframebuffer_running_resetinserter_next_value_ce0) begin
+        basesoc_videoframebuffer_running <= basesoc_videoframebuffer_running_resetinserter_next_value0;
+    end
+    if (basesoc_videoframebuffer_first_resetinserter_next_value_ce1) begin
+        basesoc_videoframebuffer_first <= basesoc_videoframebuffer_first_resetinserter_next_value1;
     end
     if (basesoc_videoframebuffer_fsm_reset) begin
         basesoc_videoframebuffer_first <= 1'd0;
+        basesoc_videoframebuffer_running <= 1'd0;
         basesoc_videoframebuffer_resetinserter_state <= 1'd0;
+    end
+    if (underflow) begin
+        toggle0 <= (~toggle0);
     end
     if (vid_rst) begin
         basesoc_vtg_source_payload_hsync <= 1'd0;
@@ -10314,6 +10371,8 @@ always @(posedge vid_clk) begin
         basesoc_videoframebuffer_cdc_cdc_graycounter1_q <= 3'd0;
         basesoc_videoframebuffer_cdc_cdc_graycounter1_q_binary <= 3'd0;
         basesoc_videoframebuffer_first <= 1'd0;
+        basesoc_videoframebuffer_running <= 1'd0;
+        toggle0 <= 1'd0;
         basesoc_clockdomainsrenamer_state <= 1'd0;
         basesoc_videoframebuffer_resetinserter_state <= 1'd0;
     end
@@ -10520,11 +10579,11 @@ assign basesoc_sdram_bankmachine3_rdport_dat_r = storage_3[basesoc_sdram_bankmac
 
 
 //------------------------------------------------------------------------------
-// Memory storage_4: 16384-words x 3-bit
+// Memory storage_4: 4096-words x 3-bit
 //------------------------------------------------------------------------------
 // Port 0 | Read: Sync  | Write: Sync | Mode: Read-First  | Write-Granularity: 3 
 // Port 1 | Read: Async | Write: ---- | 
-reg [2:0] storage_4[0:16383];
+reg [2:0] storage_4[0:4095];
 reg [2:0] storage_4_dat0;
 always @(posedge sys_clk) begin
 	if (basesoc_videoframebuffer_dma_res_fifo_wrport_we)
@@ -10538,11 +10597,11 @@ assign basesoc_videoframebuffer_dma_res_fifo_rdport_dat_r = storage_4[basesoc_vi
 
 
 //------------------------------------------------------------------------------
-// Memory storage_5: 16384-words x 34-bit
+// Memory storage_5: 4096-words x 34-bit
 //------------------------------------------------------------------------------
 // Port 0 | Read: Sync  | Write: Sync | Mode: Read-First  | Write-Granularity: 34 
 // Port 1 | Read: Sync  | Write: ---- | 
-reg [33:0] storage_5[0:16383];
+reg [33:0] storage_5[0:4095];
 reg [33:0] storage_5_dat0;
 reg [33:0] storage_5_dat1;
 always @(posedge sys_clk) begin
@@ -10796,5 +10855,5 @@ DFF ars_cd_jtag_ff1(
 endmodule
 
 // -----------------------------------------------------------------------------
-//  Auto-Generated by LiteX on 2023-12-02 17:10:47.
+//  Auto-Generated by LiteX on 2026-12-12 13:24:56.
 //------------------------------------------------------------------------------

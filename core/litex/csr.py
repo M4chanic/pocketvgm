@@ -1,7 +1,9 @@
 from litex.build.altera.platform import AlteraPlatform
 from litex.gen.fhdl.module import LiteXModule
 from litex.soc.interconnect.csr import CSR, CSRField, CSRStatus, CSRStorage
+from migen import ClockDomainsRenamer
 from migen.fhdl.structure import Case, If, Signal
+from migen.genlib.cdc import MultiReg
 
 
 class APFAudio(LiteXModule):
@@ -267,6 +269,13 @@ class APFRTC(LiteXModule):
         ]
 
 
+class _VideoUnderflowToggle(LiteXModule):
+    def __init__(self):
+        self.underflow = Signal()
+        self.toggle = Signal()
+        self.sync += If(self.underflow, self.toggle.eq(~self.toggle))
+
+
 class APFVideo(LiteXModule):
     def __init__(self, soc, v_active: int):
         vblank = Signal()
@@ -293,6 +302,24 @@ class APFVideo(LiteXModule):
                 ),
             ]
         )
+
+        self.underflow_count = CSRStatus(
+            32,
+            description="Active-pixel video FIFO underflow cycles since reset.",
+        )
+        pulse = ClockDomainsRenamer("vid")(_VideoUnderflowToggle())
+        self.add_module("underflow_pulse", pulse)
+        self.comb += pulse.underflow.eq(soc.video_framebuffer.underflow)
+        toggle = Signal()
+        toggle_d = Signal()
+        self.specials += MultiReg(pulse.toggle, toggle)
+        self.sync += [
+            toggle_d.eq(toggle),
+            If(
+                toggle != toggle_d,
+                self.underflow_count.status.eq(self.underflow_count.status + 1),
+            ),
+        ]
 
         self.prev_vblank_triggered = Signal()
 

@@ -33,6 +33,22 @@ jobs:
             -o "${{ runner.temp }}/apf_protocol_test"
           "${{ runner.temp }}/apf_protocol_test"
 
+      - name: Совместимость VGM и варианта ядра (host)
+        run: |
+          mkdir -p "${{ runner.temp }}/support-test"
+          cat > "${{ runner.temp }}/support-test/Cargo.toml" <<EOF
+          [package]
+          name = "support-test"
+          version = "0.0.0"
+          edition = "2021"
+          [dependencies]
+          vgm-core = { path = "$GITHUB_WORKSPACE/firmware/vgm-core" }
+          [[test]]
+          name = "support"
+          path = "$GITHUB_WORKSPACE/core/lang/rust/examples/player/src/support.rs"
+          EOF
+          cargo test --manifest-path "${{ runner.temp }}/support-test/Cargo.toml" --test support
+
       - name: CDC размера файла
         run: |
           make -C sim/apf_bridge_tb -j"$(nproc)"

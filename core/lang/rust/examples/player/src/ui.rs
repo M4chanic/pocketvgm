@@ -41,6 +41,11 @@ pub fn init() {
     clear();
 }
 
+pub fn underflow_count() -> u32 {
+    // CSR_APF_VIDEO_UNDERFLOW_COUNT_ADDR из сгенерированного csr.h.
+    unsafe { (0xF000_3004 as *const u32).read_volatile() }
+}
+
 pub fn clear() {
     for i in 0..W * H {
         unsafe { FB_BASE.add(i).write_volatile(BG) };

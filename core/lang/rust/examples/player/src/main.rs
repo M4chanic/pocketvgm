@@ -22,6 +22,7 @@ use vgm_core::{
 mod apf_protocol;
 mod files;
 mod font;
+mod support;
 mod ui;
 
 /// Результат воспроизведения: что делать дальше в плейлисте
@@ -427,6 +428,18 @@ fn chipbox_read(word_offset: usize) -> u32 {
     unsafe { CHIPBOX_BASE.add(word_offset).read_volatile() }
 }
 
+fn core_kind() -> support::CoreKind {
+    support::CoreKind::from_register(chipbox_read(0x3F))
+}
+
+fn require_console(format: &str) -> Option<Ctl> {
+    if core_kind() == support::CoreKind::Arcade {
+        Some(error_wait2("wrong core", "open in PocketVGM Console", format))
+    } else {
+        None
+    }
+}
+
 /// Секунды с последнего софт-сброса (аппаратный tick_count @44100)
 fn elapsed_s() -> u32 {
     chipbox_read(0x18) / 44_100
@@ -750,6 +763,16 @@ fn diag_ff(buf: &mut [u8; 16]) -> &str {
     // Если цифра меняется при переключении — значит значение доезжает и
     // виновата запись в регистр; если стоит на месте — не доезжает.
     let mut n = 5;
+    let underflow = ui::underflow_count().min(9999);
+    if underflow != 0 {
+        buf[n] = b' ';
+        buf[n + 1] = b'u';
+        buf[n + 2] = b'0' + (underflow / 1000 % 10) as u8;
+        buf[n + 3] = b'0' + (underflow / 100 % 10) as u8;
+        buf[n + 4] = b'0' + (underflow / 10 % 10) as u8;
+        buf[n + 5] = b'0' + (underflow % 10) as u8;
+        n += 6;
+    }
     if MD_FILTER_ON.load(Relaxed) {
         buf[n] = b' ';
         buf[n + 1] = b'F';
@@ -2732,9 +2755,15 @@ fn dispatch(staged: &'static [u8], pl: &PlayCtx) -> Ctl {
     // аудиовыход аппаратно заглушенным, независимо от гейнов и старого FIFO.
     ctrl_mode(0x8000_0000);
     if staged.len() >= 5 && &staged[0..5] == b"NESM\x1a" {
+        if let Some(ctl) = require_console("NSF") {
+            return ctl;
+        }
         return nsf_play(staged, pl);
     }
     if staged.len() >= 4 && &staged[0..3] == b"GBS" && staged[3] == 1 {
+        if let Some(ctl) = require_console("GBS") {
+            return ctl;
+        }
         return gbs_play(staged, pl);
     }
     if staged.len() >= 4 && (&staged[0..4] == b"PSID" || &staged[0..4] == b"RSID") {
@@ -2799,6 +2828,23 @@ fn vgm_play(staged: &[u8], pl: &PlayCtx) -> Ctl {
             return error_wait("?", &msg);
         }
     };
+
+    if let Err(problem) = support::check(core_kind(), &header.clocks) {
+        return match problem {
+            support::Problem::NeedArcade(chip) => {
+                error_wait2("wrong core", "open in PocketVGMArcade", chip)
+            }
+            support::Problem::NeedConsole(chip) => {
+                error_wait2("wrong core", "open in PocketVGM Console", chip)
+            }
+            support::Problem::SplitCores => {
+                error_wait2("VGM", "needs Console + Arcade chips", "no single core can play it")
+            }
+            support::Problem::Unsupported(chip) => {
+                error_wait2("unsupported", chip, "chip is not supported yet")
+            }
+        };
+    }
 
     let (title, sub) = gd3_lines(data, &header);
     let (guessed, chips) = vgm_desc(&header.clocks);

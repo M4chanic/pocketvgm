@@ -41,8 +41,10 @@ from litedram.phy.dfi import *
 from litex.gen.fhdl.module import LiteXModule
 from litex.soc.cores.uart import UARTInterface
 from litex.soc.interconnect import stream
+from litex.soc.cores.video import video_data_layout, video_timing_layout
 
 from migen import *
+from migen.genlib.cdc import MultiReg
 
 from migen.fhdl.specials import Tristate
 
@@ -272,6 +274,98 @@ class HalfRateGENSDRAMPocketPHY(Module):
             dfi.phases[1].rddata.eq(full_rate_phy.dfi.phases[0].rddata),
             dfi.phases[1].rddata_valid.eq(full_rate_phy.dfi.phases[0].rddata_valid),
         ]
+
+
+# Pocket Video FrameBuffer -------------------------------------------------------------------------
+
+
+class VideoFrameBuffer(LiteXModule):
+    def __init__(
+        self,
+        dram_port,
+        hres,
+        vres,
+        base,
+        format,
+        clock_domain,
+        fifo_depth=16 * 1024,
+    ):
+        self.vtg_sink = vtg_sink = stream.Endpoint(video_timing_layout)
+        self.source = source = stream.Endpoint(video_data_layout)
+        self.underflow = Signal()
+
+        self.depth = depth = {"rgb888": 32, "rgb565": 16}[format]
+
+        from litedram.frontend.dma import LiteDRAMDMAReader
+
+        self.dma = LiteDRAMDMAReader(
+            dram_port,
+            fifo_depth=fifo_depth // (dram_port.data_width // 8),
+            fifo_buffered=True,
+        )
+        self.dma.add_csr(
+            default_base=base,
+            default_length=hres * vres * depth // 8,
+            default_enable=0,
+            default_loop=1,
+        )
+
+        self.conv = stream.Converter(dram_port.data_width, depth)
+        self.comb += self.dma.source.connect(self.conv.sink)
+        self.cdc = stream.ClockDomainCrossing(
+            [("data", depth)], cd_from="sys", cd_to=clock_domain
+        )
+        self.comb += self.conv.source.connect(self.cdc.sink)
+        video_pipe_source = self.cdc.source
+
+        first = Signal()
+        running = Signal()
+        fsm = FSM(reset_state="SYNC")
+        fsm = ClockDomainsRenamer(clock_domain)(fsm)
+        fsm = ResetInserter()(fsm)
+        self.submodules += fsm
+        self.specials += MultiReg(self.dma.fsm.reset, fsm.reset, clock_domain)
+        fsm.act(
+            "SYNC",
+            vtg_sink.ready.eq(1),
+            NextValue(running, 0),
+            If(fsm.reset, vtg_sink.ready.eq(0), NextValue(first, 1)),
+            If(vtg_sink.valid & vtg_sink.last, NextState("RUN")),
+            vtg_sink.connect(source, keep={"hsync", "vsync"}),
+        )
+        fsm.act(
+            "RUN",
+            vtg_sink.ready.eq(1),
+            NextValue(running, 1),
+            If(
+                vtg_sink.valid & vtg_sink.de,
+                video_pipe_source.connect(source, keep={"valid", "ready"}),
+                If(first, source.valid.eq(0)),
+                vtg_sink.ready.eq(source.valid & source.ready),
+                If(
+                    video_pipe_source.valid & video_pipe_source.last,
+                    NextValue(first, 0),
+                    NextState("SYNC"),
+                ),
+            ),
+            vtg_sink.connect(source, keep={"de", "hsync", "vsync"}),
+        )
+
+        if depth == 32:
+            self.comb += [
+                source.r.eq(video_pipe_source.data[0:8]),
+                source.g.eq(video_pipe_source.data[8:16]),
+                source.b.eq(video_pipe_source.data[16:24]),
+            ]
+        else:
+            self.comb += [
+                source.r.eq(Cat(Signal(3, reset=0), video_pipe_source.data[11:16])),
+                source.g.eq(Cat(Signal(2, reset=0), video_pipe_source.data[5:11])),
+                source.b.eq(Cat(Signal(3, reset=0), video_pipe_source.data[0:5])),
+            ]
+
+        underflow = running & vtg_sink.valid & vtg_sink.de & ~source.valid
+        self.comb += self.underflow.eq(underflow)
 
 
 # VideoPHY -----------------------------------------------------------------------------------------

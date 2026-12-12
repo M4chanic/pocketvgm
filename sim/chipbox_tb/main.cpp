@@ -1356,6 +1356,8 @@ static int load_mute_selftest() {
 // звучать должен B сразу (баг: wr_ptr не чистился, кольцо переигрывалось)
 static int reset_selftest(const char* out) {
     Tb tb;
+    uint32_t variant = tb.wb(0x3F, false);
+    bool variant_ok = variant == 0x4D345603u;
     auto setup = [&]() {
         tb.wb(0x17, true, (uint32_t)(3579545.0 / CLK_HZ * 4294967296.0));
         tb.wb(6, true, 0);
@@ -1401,9 +1403,9 @@ static int reset_selftest(const char* out) {
     double f_b = tone_hz(mark);
 
     write_wav_file(out, tb.pcm, (uint32_t)((double)tb.pcm.size() / 2 / (tb.cycle / CLK_HZ) + 0.5));
-    bool ok = f_a > 350 && f_a < 550 && f_b > 700 && f_b < 1100;
-    fprintf(stderr, "селфтест сброса: тон до ~%.0f Гц, после ~%.0f Гц → %s\n",
-            f_a, f_b, ok ? "OK" : "FAIL (после сброса должен звучать новый тон)");
+    bool ok = variant_ok && f_a > 350 && f_a < 550 && f_b > 700 && f_b < 1100;
+    fprintf(stderr, "селфтест сброса: тон до ~%.0f Гц, после ~%.0f Гц, variant %08x → %s\n",
+            f_a, f_b, variant, ok ? "OK" : "FAIL (нужны новый тон и SIM-вариант)");
     return ok ? 0 : 1;
 }
 

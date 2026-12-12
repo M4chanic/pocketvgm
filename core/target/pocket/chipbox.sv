@@ -182,6 +182,13 @@ module chipbox #(
 `endif
 );
 
+`ifdef M4_SIM
+  localparam [31:0] CORE_VARIANT_ID = 32'h4D34_5603;
+`elsif M4_ARCADE
+  localparam [31:0] CORE_VARIANT_ID = 32'h4D34_5602;
+`else
+  localparam [31:0] CORE_VARIANT_ID = 32'h4D34_5601;
+`endif
   localparam [31:0] DEFAULT_PHASE_INC = 32'((64'd3_579_545 << 32) / CLK_HZ);
   localparam [31:0] DEFAULT_AY_PHASE_INC = 32'((64'd1_789_773 << 32) / CLK_HZ);
   localparam [31:0] DEFAULT_PCM_PHASE_INC = 32'((64'd8_000_000 << 32) / CLK_HZ);
@@ -982,6 +989,7 @@ module chipbox #(
           6'h3B: data_read <= ofile_dbg[111:80];
           6'h3C: data_read <= obr_shadow;
           6'h3D: data_read <= {16'b0, obr_ring};
+          6'h3F: data_read <= CORE_VARIANT_ID;
           6'h22: data_read <= {rf5c_dbg_rd, rf5c_dbg_ram};
           6'h23: data_read <= {rf5c_dbg_pk, rf5c_dbg_reg};
           5'h1F: data_read <= {23'b0, dbg_rd_valid, dbg_rd_data};

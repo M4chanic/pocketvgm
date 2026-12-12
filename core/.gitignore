@@ -69,6 +69,7 @@ vip
 *.spd
 *.summary
 *.txt
+!litex/requirements.txt
 *.xml
 *~
 **/.DS_Store
