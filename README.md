@@ -50,13 +50,17 @@ default Console bitstream; the second needs the Arcade one.
 | Sega 32X | `.vgm` `.vgz` | YM2612 + SN76489 + PWM |
 | Sega Mega CD | `.vgm` `.vgz` | YM2612 + SN76489 + RF5C164 |
 | Sega Master System, Game Gear | `.vgm` `.vgz` | SN76489 |
-| NES / Famicom | `.nsf` `.vgm` | NES APU + DMC, VRC6, VRC7, Sunsoft 5B |
-| Game Boy, Game Boy Color | `.gbs` `.vgm` `.vgz` | SM83 + Game Boy APU |
+| NES / Famicom | `.nsf` `.vgm` `.vgz` | NES APU + DMC, VRC6, VRC7, Sunsoft 5B, FDS |
+| Game Boy | `.gbs` `.vgm` `.vgz` | SM83 + Game Boy APU |
+| Neo Geo Pocket | `.vgm` `.vgz` | T6W28 (SN76489 stereo variant) |
 | PC Engine / TurboGrafx-16 | `.vgm` `.vgz` | HuC6280 |
+| Bandai WonderSwan / Color | `.vgm` `.vgz` | WonderSwan sound, four channels + stereo |
+| Sega Pico | `.vgm` `.vgz` | SN76489 + uPD7759 (slave mode) |
 | Vectrex | `.vgm` `.vgz` | AY-3-8912 |
-| MSX | `.vgm` `.vgz` | AY-3-8910, Konami SCC |
+| MSX | `.vgm` `.vgz` | AY-3-8910, Konami SCC, YM2413 |
 | NEC PC-88, PC-98 | `.vgm` `.vgz` | YM2203, YM2608 (melodic part) |
 | ZX Spectrum | `.vgm` `.vgz` | AY-3-8910 |
+| PC AdLib | `.vgm` `.vgz` | OPL3 / OPL2 |
 
 | In the separate Arcade core | Formats | Chips used |
 |---|---|---|
@@ -76,9 +80,11 @@ mechanism is documented as upcoming and no shipping core uses it: of 260
 repositories carrying a `variants.json`, every one has an empty list. Two
 cores is what works today.
 
-A recording written for the console chips is silent in the Arcade core and
-the reverse is also true, and nothing yet tells you which one a file
-needs.
+A recording written for the console chips cannot play in the Arcade core and
+the reverse is also true. The player checks the file before playback and tells
+you to open it in **PocketVGM Console** or **PocketVGM Arcade** when necessary.
+It also identifies known unsupported chips instead of silently playing an
+incomplete rendition.
 
 Two parts of the YM2608 are not modelled: the rhythm section, whose samples
 live in a ROM inside the original chip, and ADPCM-B. Melodic FM and SSG
@@ -90,7 +96,7 @@ play in full.
 |---|---|---|
 | YM2612 (OPN2) | Sega Mega Drive / Genesis | [jt12](https://github.com/jotego/jt12) |
 | YM2203 (OPN), YM2608 (OPNA) | NEC PC-88 / PC-98 | routed onto the YM2612 and AY above |
-| SN76489 (PSG) | Master System, Game Gear, Mega Drive | [jt89](https://github.com/jotego/jt89) |
+| SN76489 / T6W28 (PSG) | Master System, Game Gear, Mega Drive, Neo Geo Pocket, Pico | [jt89](https://github.com/jotego/jt89) |
 | YM2151 (OPM) | Sega/Konami arcade, Sharp X68000 | [jt51](https://github.com/jotego/jt51) |
 | SegaPCM, MSM6258 | Sega arcade (OutRun etc.), X68000 | jtoutrun / custom |
 | AY-3-8910 / YM2149 / Sunsoft 5B | MSX, ZX Spectrum, Famicom (5B) | [jt49](https://github.com/jotego/jt49) |
@@ -102,6 +108,11 @@ play in full.
 | K053260 | Konami arcade | [jtcores](https://github.com/jotego/jtcores) (2 of 4 channels, for area) |
 | YMF262 (OPL3, OPL2 subset) | PC AdLib logs, YM2413/VRC7 through a register translator | [opl3_fpga](https://github.com/gtaylormb/opl3_fpga) |
 | YM2413 (OPLL) / VRC7 | MSX-Music, NES (Lagrange Point) | register translation onto opl3_fpga, patch ROM from libvgm |
+| FDS audio | Famicom Disk System | custom |
+| RF5C164 | Sega Mega CD / CD 32X | custom |
+| 32X PWM | Sega 32X | custom |
+| uPD7759 (slave) | Sega Pico | jt7759 |
+| WonderSwan sound | WonderSwan / Color | openfpga-wonderswan, adapted to SystemVerilog |
 
 Upstream sources and commits of the vendored RTL are listed in
 [`rtl/vendor/VENDOR.md`](rtl/vendor/VENDOR.md).
@@ -117,23 +128,36 @@ Upstream sources and commits of the vendored RTL are listed in
 
 For updates there is the `pocketvgm` updater script (Python 3, included in
 the release zip): run it by double-clicking on macOS or with
-`python3 pocketvgm` — it finds the SD card, downloads the latest release and
-updates the core files.
+`python3 pocketvgm`. Its interactive menu finds the SD card, updates both
+cores, rebuilds the music index, reinstalls the current version and switches
+between stable releases and development prereleases.
 
-It also writes `Assets/pocketvgm/common/index.txt`, one line per tune on the
-card, which is what lets left/right walk a folder. Run `python3 pocketvgm
---index` after adding music to rebuild it without updating the core. The old
-way, a `playlist.m3u` in every folder, is still there as `--playlists`.
+Useful non-interactive commands:
+
+```sh
+python3 pocketvgm --channel stable  # latest public release
+python3 pocketvgm --channel dev     # latest development prerelease
+python3 pocketvgm --force           # reinstall the selected version
+python3 pocketvgm --index           # only rebuild the music index
+```
+
+The updater writes `Assets/pocketvgm/common/index.txt`, one line per tune on
+the card, which is what lets left/right walk a folder. Rebuild the index after
+adding music. The old way, a `playlist.m3u` in every folder, is still available
+as `--playlists`.
 
 ## Controls
 
-- **Left / Right** — previous/next track (or subsong within NSF/GBS)
+- **Left / Right** — previous/next track
+- **Up / Down** — previous/next subsong within NSF/GBS
 - **A** — pause, **B** — stop
 - **R (hold)** — fast forward ×8
-- **Select** — playlist browser
+- **Select** — playlist browser; **R** there cycles sequential, repeat track,
+  repeat playlist and shuffle modes
 
-On start the core shows a title screen and waits for **A**, unless a file was
-just picked through Load — then it plays straight away.
+On start the core shows a title screen identifying the Console or Arcade
+variant. **A** or **Select** resumes the previously selected tune; choosing a
+file through Load starts it directly.
 
 ## Repository layout
 
