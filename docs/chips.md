@@ -42,8 +42,8 @@ game plays but is incomplete — those cases are called out.
 | YM2151 (OPM) | ~53 | Sega/Konami/Namco/Taito arcade, **Sharp X68000** | jt51 |
 | OKIM6258 (MSM6258 ADPCM) | ~15 | Sega arcade, **X68000** | custom |
 | SegaPCM | ~7 | Sega Super Scaler arcade | jtoutrun |
-| OKIM6295 | ~10 | Capcom / Toaplan arcade | jt6295 (**sim only**) |
-| K053260 | ~5 | Konami arcade | jt053260 (**sim only**) |
+| OKIM6295 | ~10 | Capcom / Toaplan arcade | jt6295 |
+| K053260 | ~5 | Konami arcade | jt053260 |
 
 YM2151 + OKIM6258 also cover the Sharp X68000 (a home computer), so X68000
 music already plays through the arcade FM/ADPCM path.
@@ -65,10 +65,9 @@ operator registers; the DAMP phase before a retrigger is not reproduced.
 
 ### Arcade (deferred — progress preserved)
 
-- **OKIM6295, K053260** — fully integrated and self-tested, currently built for
-  simulation only (gated behind `M4_SIM` in `chipbox.sv`). Ready to ship in an
-  arcade build variant once area allows. Unlock Battle Garegga (#3),
-  Street Fighter II, The Simpsons, TMNT: Turtles in Time.
+- **OKIM6295, K053260** — integrated, self-tested and shipped in the Arcade
+  core. They cover Battle Garegga, Street Fighter II, The Simpsons, TMNT:
+  Turtles in Time and other recordings using these chips.
 - **C140 / C219** (Namco: Dragon Saber #1, Rolling Thunder 2) and **K054539**
   (Konami: X-Men, Xexex) — no open RTL exists; would need a custom core from
   the MAME model.

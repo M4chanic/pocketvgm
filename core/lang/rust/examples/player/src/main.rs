@@ -334,7 +334,7 @@ static HEAP: Heap = Heap::empty();
 
 // Раскладка SDRAM (main_ram 0x4000_0000..0x4400_0000, 64 МБ):
 //   0x4000_0000  программа + .bss (boot.bin)
-//   0x40C0_0000  фреймбуфер litex
+//   0x40C0_0000  два фреймбуфера litex (видимый + скрытый)
 //   0x4100_0000  сырой файл из data-слота (7 МБ, см. STAGE_MAX)
 //   0x4170_0000  буфер структур APF (files::STRUCT_BUF)
 //   0x4180_0000  куча плеера (40 МБ, включая распаковку больших VGZ)
@@ -2186,7 +2186,7 @@ fn main() -> ! {
     // трек здесь не предлагается и не ищется, музыка включается только
     // через Load, который перезапускает ядро с выбранным файлом.
     if !picked_by_user {
-        ui::title(concat!("v", env!("CARGO_PKG_VERSION")));
+        ui::title(concat!("v", env!("CARGO_PKG_VERSION")), core_kind());
         let mut b = Buttons::new();
         loop {
             if b.take() & (BTN_A | BTN_SEL) != 0 {

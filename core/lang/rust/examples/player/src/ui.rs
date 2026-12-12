@@ -1,12 +1,21 @@
-//! Минимальный экранный UI: текст 8x8 (x2) в RGB565-фреймбуфер litex.
+//! Экранный UI: текст 8x8 (x2) в два RGB565-фреймбуфера litex.
 
 use crate::font::FONT8X8;
 use core::cell::UnsafeCell;
-use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use core::sync::atomic::{
+    compiler_fence, AtomicUsize,
+    Ordering::{self, Relaxed},
+};
 
 const FB_BASE: *mut u16 = 0x40C0_0000 as *mut u16;
+const FB_BACK: *mut u16 = 0x40C2_0000 as *mut u16;
 const W: usize = 266;
 const H: usize = 240;
+
+static DRAW_BASE: AtomicUsize = AtomicUsize::new(0x40C0_0000);
+static DISPLAY_BASE: AtomicUsize = AtomicUsize::new(0x40C0_0000);
+static VU_L: AtomicUsize = AtomicUsize::new(0);
+static VU_R: AtomicUsize = AtomicUsize::new(0);
 
 pub const BG: u16 = 0x0841; // почти чёрный с синевой
 pub const FG: u16 = 0xFFFF;
@@ -31,14 +40,48 @@ pub fn mode_name() -> &'static str {
 /// Включение видеотракта (VTG + DMA на наш буфер)
 pub fn init() {
     let p = unsafe { litex_openfpga::litex_pac::Peripherals::steal() };
+    DRAW_BASE.store(FB_BASE as usize, Relaxed);
+    DISPLAY_BASE.store(FB_BASE as usize, Relaxed);
+    VU_L.store(0, Relaxed);
+    VU_R.store(0, Relaxed);
     unsafe {
         p.VIDEO_FRAMEBUFFER_VTG.enable.write(|w| w.bits(0));
         p.VIDEO_FRAMEBUFFER.dma_enable.write(|w| w.bits(0));
-        p.VIDEO_FRAMEBUFFER.dma_base.write(|w| w.bits(FB_BASE as u32));
+        p.VIDEO_FRAMEBUFFER
+            .dma_base
+            .write(|w| w.bits(FB_BASE as u32));
+    }
+    clear_buffer(FB_BASE);
+    clear_buffer(FB_BACK);
+    unsafe {
         p.VIDEO_FRAMEBUFFER_VTG.enable.write(|w| w.bits(1));
         p.VIDEO_FRAMEBUFFER.dma_enable.write(|w| w.bits(1));
     }
-    clear();
+}
+
+fn begin_frame() {
+    let draw = if DISPLAY_BASE.load(Relaxed) == FB_BASE as usize {
+        FB_BACK
+    } else {
+        FB_BASE
+    };
+    DRAW_BASE.store(draw as usize, Relaxed);
+    VU_L.store(0, Relaxed);
+    VU_R.store(0, Relaxed);
+    clear_buffer(draw);
+}
+
+fn present() {
+    let p = unsafe { litex_openfpga::litex_pac::Peripherals::steal() };
+    let frame = p.APF_VIDEO.video.read().frame_counter().bits();
+    while p.APF_VIDEO.video.read().frame_counter().bits() == frame {
+        core::hint::spin_loop();
+    }
+    let draw = DRAW_BASE.load(Relaxed);
+    compiler_fence(Ordering::SeqCst);
+    unsafe { p.VIDEO_FRAMEBUFFER.dma_base.write(|w| w.bits(draw as u32)) };
+    DISPLAY_BASE.store(draw, Relaxed);
+    compiler_fence(Ordering::SeqCst);
 }
 
 pub fn underflow_count() -> u32 {
@@ -46,15 +89,19 @@ pub fn underflow_count() -> u32 {
     unsafe { (0xF000_3004 as *const u32).read_volatile() }
 }
 
-pub fn clear() {
+fn clear_buffer(base: *mut u16) {
     for i in 0..W * H {
-        unsafe { FB_BASE.add(i).write_volatile(BG) };
+        unsafe { base.add(i).write_volatile(BG) };
     }
 }
 
 fn put_px(x: usize, y: usize, c: u16) {
     if x < W && y < H {
-        unsafe { FB_BASE.add(y * W + x).write_volatile(c) };
+        unsafe {
+            (DRAW_BASE.load(Relaxed) as *mut u16)
+                .add(y * W + x)
+                .write_volatile(c)
+        };
     }
 }
 
@@ -149,7 +196,11 @@ pub fn scroll_tick() {
 
     let start = s.char_indices().nth(pos).map(|(i, _)| i).unwrap_or(0);
     let win = &s[start..];
-    let end = win.char_indices().nth(max).map(|(i, _)| i).unwrap_or(win.len());
+    let end = win
+        .char_indices()
+        .nth(max)
+        .map(|(i, _)| i)
+        .unwrap_or(win.len());
     band(SCROLL_Y.load(Relaxed), &win[..end], DIM);
 }
 
@@ -157,7 +208,11 @@ pub fn scroll_tick() {
 pub fn text(x: usize, y: usize, s: &str, color: u16, scale: usize) -> usize {
     let mut cx = x;
     for ch in s.chars() {
-        let idx = if (' '..='\u{7f}').contains(&ch) { ch as usize - 32 } else { 0x3F - 32 };
+        let idx = if (' '..='\u{7f}').contains(&ch) {
+            ch as usize - 32
+        } else {
+            0x3F - 32
+        };
         let glyph = &FONT8X8[idx];
         for (ry, row) in glyph.iter().enumerate() {
             for rx in 0..8 {
@@ -248,61 +303,103 @@ pub fn progress(cur: u32, total: u32, diag: &str) {
 /// Стерео VU-метр (пики 0..32767) в полосе между статусом и подсказками
 const VU_Y: usize = 180;
 
-pub fn vu(l: u16, r: u16) {
-    for y in VU_Y..VU_Y + 15 {
-        for x in 0..W {
-            put_px(x, y, BG);
+fn vu_bar(y: usize, old: usize, new: usize) {
+    if new > old {
+        for yy in y..y + 4 {
+            for x in old..new {
+                put_px(26 + x, yy, ACCENT);
+            }
         }
-    }
-    let maxw = W - 40;
-    text(12, VU_Y - 1, "L", DIM, 1);
-    text(12, VU_Y + 7, "R", DIM, 1);
-    let lw = l as usize * maxw / 32768;
-    let rw = r as usize * maxw / 32768;
-    for y in VU_Y + 1..VU_Y + 5 {
-        for x in 0..lw {
-            put_px(26 + x, y, ACCENT);
-        }
-    }
-    for y in VU_Y + 9..VU_Y + 13 {
-        for x in 0..rw {
-            put_px(26 + x, y, ACCENT);
+    } else if old > new {
+        for yy in y..y + 4 {
+            for x in new..old {
+                put_px(26 + x, yy, BG);
+            }
         }
     }
 }
 
+pub fn vu(l: u16, r: u16) {
+    let maxw = W - 40;
+    let lw = l as usize * maxw / 32768;
+    let rw = r as usize * maxw / 32768;
+    let old_l = VU_L.swap(lw, Relaxed);
+    let old_r = VU_R.swap(rw, Relaxed);
+    text(12, VU_Y - 1, "L", DIM, 1);
+    text(12, VU_Y + 7, "R", DIM, 1);
+    vu_bar(VU_Y + 1, old_l, lw);
+    vu_bar(VU_Y + 9, old_r, rw);
+}
+
 /// Браузер плейлиста: список с курсором, '*' у играющего трека
 pub fn browser(names: &[&str], cursor: usize, playing: usize, title: &str) {
-    clear();
+    begin_frame();
     text(12, 8, title, ACCENT, 1);
     let rows = 20usize;
-    let top = cursor.saturating_sub(rows / 2)
+    let top = cursor
+        .saturating_sub(rows / 2)
         .min(names.len().saturating_sub(rows));
     for (row, i) in (top..names.len().min(top + rows)).enumerate() {
         let y = 22 + row * 10;
         if i == cursor {
             text(2, y, ">", ACCENT, 1);
         }
-        let mark = if i == playing { ACCENT } else if i == cursor { FG } else { DIM };
+        let mark = if i == playing {
+            ACCENT
+        } else if i == cursor {
+            FG
+        } else {
+            DIM
+        };
         text(12, y, names[i], mark, 1);
     }
     text(12, 228, "^v move  A play  B back  R mode", DIM, 1);
+    present();
 }
 
 /// Полный экран плеера
 /// Титульный экран: показывается, когда файл НЕ выбирался пользователем
 /// явно (иначе плеер сразу играет выбранное). Без него ядро молча
 /// начинало проигрывать прошлый или случайный слот.
-pub fn title(version: &str) {
-    clear();
+pub fn title(version: &str, core: crate::support::CoreKind) {
+    use crate::support::CoreKind;
 
-    text(12, 44, "PocketVGM", ACCENT, 2);
-    text(12, 66, version, DIM, 1);
-    hline(84, DIM);
+    begin_frame();
+    text(12, 20, "PocketVGM", ACCENT, 2);
+    let core_name = match core {
+        CoreKind::Console => "CONSOLE CORE",
+        CoreKind::Arcade => "ARCADE CORE",
+        CoreKind::Sim => "SIMULATION",
+        CoreKind::Unknown => "CONSOLE / ARCADE",
+    };
+    text(12, 44, core_name, FG, 1);
+    text(12, 58, version, DIM, 1);
+    hline(74, DIM);
 
-    text(12, 104, "To play music:", FG, 1);
-    text(12, 124, "open the Pocket menu,", DIM, 1);
-    text(12, 138, "choose Load, pick a file.", DIM, 1);
+    match core {
+        CoreKind::Arcade => {
+            text(12, 88, "Arcade boards / Sharp X68000", FG, 1);
+            text(12, 106, "YM2151 / SegaPCM / MSM6258", DIM, 1);
+            text(12, 120, "OKIM6295 / K053260", DIM, 1);
+        }
+        _ => {
+            text(12, 86, "Sega: MD / 32X / CD / SMS / GG", FG, 1);
+            text(12, 100, "Nintendo: NES / Game Boy", FG, 1);
+            text(12, 114, "PCE / WonderSwan / Pico", FG, 1);
+            text(12, 128, "MSX / Vectrex / ZX / PC-88/98", DIM, 1);
+        }
+    }
+    hline(144, DIM);
+    let load = if core == CoreKind::Arcade {
+        "Pocket menu: Load Arcade"
+    } else {
+        "Pocket menu: Load VGM"
+    };
+    text(12, 160, load, ACCENT, 1);
+    text(12, 176, "Choose a tune to play.", FG, 1);
+    text(12, 204, "A / Select: resume last track", DIM, 1);
+    text(12, 220, "Left/right: previous / next", DIM, 1);
+    present();
 }
 
 /// Разбить строку на две по max байт, не разрезая символ UTF-8.
@@ -337,7 +434,7 @@ pub fn screen(
     song: Option<(u8, u8)>,
     track: Option<(usize, usize)>,
 ) {
-    clear();
+    begin_frame();
 
     // Шапка ужата в одну строку обычного кегля. Раньше формат стоял
     // вдвое крупнее и занимал полосу 12..36 целиком; полученные оттуда
@@ -454,6 +551,7 @@ pub fn screen(
         };
         text(W - 12 - 16, 226, sn, DIM, 1);
     }
+    present();
 }
 
 fn put_num(buf: &mut [u8; 16], n: &mut usize, v: u32) {
