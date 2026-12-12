@@ -183,6 +183,9 @@ pub struct Clocks {
     /// Случай T6W28 сюда не относится: там у SN76489 выставлены биты 30 и
     /// 31 сразу, и это один чип с двумя сторонами стерео.
     pub second_chip: bool,
+    /// Битовая маска объявленных чипов, которые парсер опознаёт, но плеер
+    /// пока не воспроизводит. Порядок битов задаёт таблица в support.rs.
+    pub unsupported: u32,
 }
 
 /// Одна запись таблицы громкостей из extra header.
@@ -236,6 +239,20 @@ fn clock_field(d: &[u8], off: usize, hdr_end: usize) -> u32 {
     } else {
         0
     }
+}
+
+fn unsupported_clocks(d: &[u8], hdr_end: usize) -> u32 {
+    const OFFSETS: [usize; 18] = [
+        0x4C, 0x58, 0x60, 0x64, 0x68, 0x88, 0xA0, 0xA8, 0xB0,
+        0xB4, 0xB8, 0xC4, 0xC8, 0xCC, 0xD0, 0xD4, 0xD8, 0xDC,
+    ];
+    let mut bits = 0;
+    for (i, off) in OFFSETS.iter().enumerate() {
+        if clock_field(d, *off, hdr_end) != 0 {
+            bits |= 1 << i;
+        }
+    }
+    bits
 }
 
 impl Header {
@@ -332,13 +349,16 @@ impl Header {
             // (0x0C) бит 30 сам по себе не считается: вместе с битом 31
             // он означает T6W28, то есть один чип, а не два.
             second_chip: [
-                0x10, 0x2C, 0x30, 0x38, 0x44, 0x48, 0x50, 0x54, 0x5C, 0x74, 0x80, 0x84, 0x90,
-                0x8C, 0x98, 0x9C, 0xA4, 0xAC, 0xC0,
+                0x10, 0x2C, 0x30, 0x38, 0x40, 0x44, 0x48, 0x4C, 0x50, 0x54, 0x58, 0x5C,
+                0x60, 0x64, 0x68, 0x6C, 0x70, 0x74, 0x80, 0x84, 0x88, 0x8C, 0x90, 0x98,
+                0x9C, 0xA0, 0xA4, 0xA8, 0xAC, 0xB0, 0xB4, 0xB8, 0xC0, 0xC4, 0xC8, 0xCC,
+                0xD0, 0xD4, 0xD8, 0xDC,
             ]
             .iter()
             .any(|&o| dual_bit(d, o, hdr_end))
                 || (dual_bit(d, 0x0C, hdr_end)
                     && rd32(d, 0x0C).unwrap_or(0) & 0x8000_0000 == 0),
+            unsupported: unsupported_clocks(d, hdr_end),
         };
 
         // Модификатор громкости: множитель 2^(v/32). Разворот знака взят
@@ -1484,5 +1504,17 @@ mod tests {
         // а один бит 30 у SN76489 — это уже настоящий второй чип
         v[0x0C..0x10].copy_from_slice(&(3_579_545u32 | 0x4000_0000).to_le_bytes());
         assert!(Header::parse(&v).unwrap().clocks.second_chip);
+    }
+
+    #[test]
+    fn unsupported_chip_clock_is_preserved_for_player_policy() {
+        let mut v = synth_vgm(&[0x66], None);
+        assert_eq!(Header::parse(&v).unwrap().clocks.unsupported, 0);
+        v[0x4C..0x50].copy_from_slice(&8_000_000u32.to_le_bytes());
+        assert_eq!(Header::parse(&v).unwrap().clocks.unsupported, 1);
+        v[0x4C..0x50].copy_from_slice(&(8_000_000u32 | 0x4000_0000).to_le_bytes());
+        let c = Header::parse(&v).unwrap().clocks;
+        assert_eq!(c.unsupported, 1);
+        assert!(c.second_chip);
     }
 }

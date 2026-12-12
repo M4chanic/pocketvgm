@@ -17,6 +17,7 @@ from replaced_components import (
     AS4C32M16Pocket,
     HalfRateGENSDRAMPocketPHY,
     UARTPHYMultiplexer,
+    VideoFrameBuffer as VideoPocketFrameBuffer,
     VideoPocketPHY,
 )
 from litex.soc.integration.soc import SoCRegion
@@ -125,7 +126,7 @@ class BaseSoC(SoCCore):
             "v_sync_width": 8,
         }
         
-        self.add_video_framebuffer(
+        self.add_pocket_video_framebuffer(
             phy=self.videophy,
             timings=[
                 "266x240@60Hz",
@@ -167,6 +168,37 @@ class BaseSoC(SoCCore):
         self.comb += apf_bridge_master.connect_to_pads(
             platform.request("wishbone_master"), mode="slave"
         )
+
+    def add_pocket_video_framebuffer(self, phy, timings, format, clock_domain):
+        from litex.soc.cores.video import VideoTimingGenerator
+
+        vtg = VideoTimingGenerator(default_video_timings=timings[1])
+        vtg = ClockDomainsRenamer(clock_domain)(vtg)
+        self.add_module(name="video_framebuffer_vtg", module=vtg)
+
+        name = "video_framebuffer"
+        self.bus.add_region(
+            name,
+            SoCRegion(origin=0x40C00000, size=0x800000, linker=True),
+        )
+        base = self.bus.regions[name].origin
+        hres, vres = map(int, timings[0].split("@")[0].split("x"))
+        vfb = VideoPocketFrameBuffer(
+            self.sdram.crossbar.get_port(),
+            hres=hres,
+            vres=vres,
+            base=base,
+            format=format,
+            clock_domain=clock_domain,
+        )
+        self.add_module(name=name, module=vfb)
+        self.comb += vtg.source.connect(vfb.vtg_sink)
+        self.comb += vfb.source.connect(phy.sink)
+
+        self.add_constant("VIDEO_FRAMEBUFFER_BASE", base)
+        self.add_constant("VIDEO_FRAMEBUFFER_HRES", hres)
+        self.add_constant("VIDEO_FRAMEBUFFER_VRES", vres)
+        self.add_constant("VIDEO_FRAMEBUFFER_DEPTH", vfb.depth)
 
     def add_uart(self, platform):
         baudrate = 2000000

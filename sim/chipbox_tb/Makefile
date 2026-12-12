@@ -27,6 +27,7 @@ CHIPBOX  := ../../core/target/pocket/chipbox.sv
 # 8.388608 МГц, и на 8 МГц домен уезжает в 21 раз. Для таких проверок
 # собирать с CLK=57120000, как на железе: make CLK=57120000
 CLK ?= 8000000
+LINT_DIR ?= /tmp
 
 # Штамп тактовой. Цель зависела только от исходников, поэтому после
 # сборки на 57.12 МГц команда «make CLK=8000000» отвечала «up to date» и
@@ -58,27 +59,27 @@ lint:
 		$(NES) $(GB) $(SID) $(OPL) $(SCC) $(HUC) $(OKIM) $(K060) $(UPD) $(WS) $(GEN) \
 		$(CHIPBOX) $(JT51_SRC) $(JT49_SRC) $(JTOUTRUN) 2>&1 \
 		| grep -E "rtl/chipbox|core/target/pocket" \
-		| grep -E "MULTIDRIVEN|BLKANDNBLK|IMPLICIT|LATCH|SELRANGE" > /tmp/m4lint.txt || true
+		| grep -E "MULTIDRIVEN|BLKANDNBLK|IMPLICIT|LATCH|SELRANGE" > $(LINT_DIR)/m4lint.txt || true
 	@# Аркадный вариант собирается без домашних чипов: ссылка на
 	@# загейченный регистр видна только здесь. Дважды такое доезжало
 	@# до Quartus и роняло сборку через сорок минут.
 	@verilator --lint-only -Wno-fatal --top-module chipbox -DM4_ARCADE \
 		-GCLK_HZ=57120000 -I$(VB_HDL) ../../rtl/chipbox/*.sv $(UPD) $(WS) $(CHIPBOX) 2>&1 \
-		| grep "Can.t find definition of variable" > /tmp/m4arc.txt || true
-	@if [ -s /tmp/m4arc.txt ]; then \
+		| grep "Can.t find definition of variable" > $(LINT_DIR)/m4arc.txt || true
+	@if [ -s $(LINT_DIR)/m4arc.txt ]; then \
 		echo "линт: в аркадном варианте остались негейченые ссылки:"; \
-		cat /tmp/m4arc.txt; exit 1; fi
+		cat $(LINT_DIR)/m4arc.txt; exit 1; fi
 	@# Домашний вариант на кристалле идёт БЕЗ SID (M4_HAS_SID определён
 	@# только в симуляции), и та же ловушка тут своя: ссылку на
 	@# загейченный сигнал видно только в этой сборке.
 	@verilator --lint-only -Wno-fatal --top-module chipbox \
 		-GCLK_HZ=57120000 -I$(VB_HDL) ../../rtl/chipbox/*.sv $(UPD) $(WS) $(CHIPBOX) 2>&1 \
-		| grep "Can.t find definition of variable" > /tmp/m4home.txt || true
-	@if [ -s /tmp/m4home.txt ]; then \
+		| grep "Can.t find definition of variable" > $(LINT_DIR)/m4home.txt || true
+	@if [ -s $(LINT_DIR)/m4home.txt ]; then \
 		echo "линт: в домашнем варианте (без SID) остались негейченые ссылки:"; \
-		cat /tmp/m4home.txt; exit 1; fi
-	@if [ -s /tmp/m4lint.txt ]; then \
-		echo "линт: предупреждения в собственных файлах:"; cat /tmp/m4lint.txt; exit 1; \
+		cat $(LINT_DIR)/m4home.txt; exit 1; fi
+	@if [ -s $(LINT_DIR)/m4lint.txt ]; then \
+		echo "линт: предупреждения в собственных файлах:"; cat $(LINT_DIR)/m4lint.txt; exit 1; \
 	else echo "линт: собственные файлы чисты"; fi
 
 clean:
