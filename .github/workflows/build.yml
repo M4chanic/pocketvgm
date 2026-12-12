@@ -264,7 +264,6 @@ jobs:
           # без него Pocket отвечает Load error in "core"
           cp pocketvgm_a.rev dist/Cores/M4chanic.PocketVGMArcade/arcade.rev
           cp boot.bin dist/Assets/pocketvgm/common/
-          cp -r Demo dist/Assets/pocketvgm/common/Demo
           install -m 755 scripts/pocketvgm_update.py dist/pocketvgm
 
       - name: Проверка пакета по спецификации openFPGA

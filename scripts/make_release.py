@@ -94,9 +94,6 @@ def main():
     common = dist / "Assets" / "pocketvgm" / "common"
     common.mkdir(parents=True, exist_ok=True)
     shutil.copy(art / "boot.bin", common / "boot.bin")
-    if (common / "Demo").exists():
-        shutil.rmtree(common / "Demo")
-    shutil.copytree(ROOT / "Demo", common / "Demo")
     upd = dist / "pocketvgm"
     shutil.copy(ROOT / "scripts" / "pocketvgm_update.py", upd)
     if a.prerelease:
