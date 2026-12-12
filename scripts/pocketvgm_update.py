@@ -120,6 +120,18 @@ def pick_release(token, tag, channel="stable"):
     return rel["tag_name"], assets[0]
 
 
+def available_versions(token):
+    with http_get(API + "/releases/latest", token,
+                  "application/vnd.github+json") as r:
+        stable = json.load(r)["tag_name"]
+    with http_get(API + "/releases?per_page=30", token,
+                  "application/vnd.github+json") as r:
+        releases = json.load(r)
+    dev = next((r["tag_name"] for r in releases
+                if r.get("prerelease") and not r.get("draft")), None)
+    return {"stable": stable, "dev": dev or "none"}
+
+
 def installed_version():
     for path in (VERSION_FILE, OLD_VERSION_FILE):
         try:
@@ -432,12 +444,15 @@ def settings_menu(settings):
             return
 
 
-def interactive_menu(settings):
+def interactive_menu(settings, versions):
     try:
         while True:
             print("\nPocketVGM Updater")
-            print("  Installed: %s | Channel: %s | Card: %s" %
-                  (installed_version() or "nothing", settings["channel"], ROOT))
+            print("  Installed: %s | Channel: %s" %
+                  (installed_version() or "nothing", settings["channel"]))
+            print("  Available: stable %s | prerelease %s" %
+                  (versions["stable"], versions["dev"]))
+            print("  Card: %s" % ROOT)
             choice = choose([
                 "Update All (core + music index)",
                 "Update Core",
@@ -487,7 +502,14 @@ def main():
     args = ap.parse_args()
     settings = load_settings()
     if len(sys.argv) == 1:
-        interactive_menu(settings)
+        set_opener(settings["insecure"])
+        token, _source = get_token()
+        try:
+            versions = available_versions(token)
+        except (urllib.error.URLError, OSError, ValueError, KeyError) as e:
+            print("Could not check available releases: %s" % e)
+            versions = {"stable": "unknown", "dev": "unknown"}
+        interactive_menu(settings, versions)
         return
     if args.index:
         n = make_index()
