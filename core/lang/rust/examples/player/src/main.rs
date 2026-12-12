@@ -15,7 +15,9 @@ use core::panic::PanicInfo;
 use embedded_alloc::Heap;
 use litex_openfpga::*;
 use riscv_rt::entry;
-use vgm_core::{decompress, Chip, Event, Gd3, Header, Reader};
+use vgm_core::{
+    decompress, decompress_gzip_stream, Chip, Event, Gd3, Header, Reader, GZIP_INPUT_CHUNK,
+};
 
 mod apf_protocol;
 mod files;
@@ -334,15 +336,17 @@ static HEAP: Heap = Heap::empty();
 //   0x40C0_0000  фреймбуфер litex
 //   0x4100_0000  сырой файл из data-слота (7 МБ, см. STAGE_MAX)
 //   0x4170_0000  буфер структур APF (files::STRUCT_BUF)
-//   0x4180_0000  куча плеера (32 МБ — хватает на распакованный VGZ)
-//   0x4380_0000+ стек (растёт вниз от 0x4400_0000)
+//   0x4180_0000  куча плеера (40 МБ, включая распаковку больших VGZ)
+//   0x43C0_0000+ стек (растёт вниз от 0x4400_0000)
 const STAGE_BASE: u32 = 0x4100_0000;
 /// Сколько влезает в отсек сырого файла: до буфера структур APF. Слот
 /// data.json допускает 32 МБ, и файл крупнее затирал буфер, кучу и стек —
 /// это и есть «долго грузит, а потом падает» на больших рипах 32X.
 const STAGE_MAX: u32 = 0x0070_0000;
 const HEAP_BASE: usize = 0x4180_0000;
-const HEAP_SIZE: usize = 32 * 1024 * 1024;
+const HEAP_SIZE: usize = 40 * 1024 * 1024;
+const STREAM_VGM_MAX: u32 = 36 * 1024 * 1024;
+const SLOT_SIZE_MAX: u32 = 32 * 1024 * 1024;
 
 /// APF пишет в SDRAM мимо CPU. После такой записи строки D-cache могут
 /// содержать прежний файл, поэтому перед чтением буфера инвалидируем кэш.
@@ -2177,22 +2181,36 @@ fn main() -> ! {
     // иначе одиночный трек
     let own_path = files::slot_path();
     println!("Файл: {own_path}");
-    let staged = match load_validated(&own_path, size, false) {
-        Ok(data) => data,
-        Err(e) => {
-            let mut msg = String::from("read err ");
-            push_code(&mut msg, e.code);
-            msg.push_str(" - Load again");
-            let sub = alloc::format!(
-                "sl:{} sz:{} a:{} {}",
-                e.slot, e.size, e.attempt, e.reason
-            );
-            let hashes = alloc::format!("h:{:08x}/{:08x}", e.first, e.second);
-            let bytes = alloc::format!("hd:{:08x} tl:{:08x}", e.head, e.tail);
-            ui::screen("error", &msg, &sub, &hashes, &bytes, None, None);
-            loop {}
+    let initial = if size > STAGE_MAX && files::has_ext(&own_path, ".vgz") {
+        match load_large_vgz(&own_path, size, false) {
+            Ok(data) => InitialData::Vgm(data),
+            Err(e) => {
+                let (format, mut msg, sub) = large_error(e);
+                msg.push_str(" - Load again");
+                ui::screen(format, &msg, &sub, "-", "-", None, None);
+                loop {}
+            }
         }
+    } else {
+        let data = match load_validated(&own_path, size, false) {
+            Ok(data) => data,
+            Err(e) => {
+                let mut msg = String::from("read err ");
+                push_code(&mut msg, e.code);
+                msg.push_str(" - Load again");
+                let sub = alloc::format!(
+                    "sl:{} sz:{} a:{} {}",
+                    e.slot, e.size, e.attempt, e.reason
+                );
+                let hashes = alloc::format!("h:{:08x}/{:08x}", e.first, e.second);
+                let bytes = alloc::format!("hd:{:08x} tl:{:08x}", e.head, e.tail);
+                ui::screen("error", &msg, &sub, &hashes, &bytes, None, None);
+                loop {}
+            }
+        };
+        InitialData::Staged(data)
     };
+    let staged = initial.bytes();
     let base = String::from(files::dir_of(&own_path));
 
     let mut list: alloc::vec::Vec<String>;
@@ -2310,7 +2328,8 @@ fn main() -> ! {
     // читаются в отдельный буфер, поэтому staging всё ещё содержит этот трек:
     // повторный openfile для первого воспроизведения не нужен. При выборе m3u
     // в staging сам плейлист, и первый музыкальный файл открывается как обычно.
-    let mut initial_data = if is_m3u { None } else { Some(staged) };
+    // Большой стартовый VGZ хранится уже распакованным в куче.
+    let mut initial_data = if is_m3u { None } else { Some(initial) };
 
     loop {
         let path = list[idx].clone();
@@ -2343,7 +2362,10 @@ fn main() -> ! {
             false
         };
         let ctl = if use_initial {
-            dispatch(initial_data.unwrap(), &pl)
+            match initial_data.as_ref().unwrap() {
+                InitialData::Staged(data) => dispatch(data, &pl),
+                InitialData::Vgm(data) => play_large_vgm(data, &pl),
+            }
         } else if !opened {
             // Коды APF для диагностики с экрана: «open err A/B idx:C
             // own:D», где A — слот пользователя, B — служебный (см.
@@ -2385,7 +2407,18 @@ fn main() -> ! {
             if fsize == 0 || fsize == 0xFFFF_FFFF {
                 error_wait("error", "empty file")
             } else if fsize > STAGE_MAX {
-                error_wait("error", "file too large (over 7M)")
+                initial_data = None;
+                if files::has_ext(&path, ".vgz") {
+                    match load_large_vgz(&path, fsize, true) {
+                        Ok(data) => play_large_vgm(&data, &pl),
+                        Err(e) => {
+                            let (format, msg, sub) = large_error(e);
+                            error_wait2(format, &msg, &sub)
+                        }
+                    }
+                } else {
+                    error_wait("error", "file too large (over 7M)")
+                }
             } else {
                 // Следующее чтение заменит staging, поэтому сохранённый
                 // стартовый трек больше нельзя использовать без openfile.
@@ -2473,6 +2506,20 @@ static DEC_MS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::ne
 
 fn ticks_ms(from: u32) -> u32 {
     chipbox_read(0x18).wrapping_sub(from) / 44
+}
+
+enum InitialData {
+    Staged(&'static [u8]),
+    Vgm(alloc::vec::Vec<u8>),
+}
+
+impl InitialData {
+    fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Staged(data) => data,
+            Self::Vgm(data) => data,
+        }
+    }
 }
 
 /// Вспомогательный файл в куче, а не поверх стартового трека в staging.
@@ -2569,6 +2616,116 @@ fn load_validated(
     apf_protocol::load_validated(&mut HardwareLoad, path, size, STAGE_MAX, reopen)
 }
 
+enum LargeVgzError {
+    Read,
+    Size(u32),
+    TooLarge(u32),
+    Decode,
+}
+
+fn over_heap_msg(size: u32) -> String {
+    let mut msg = String::from("unpacked ");
+    let mb = size / (1024 * 1024);
+    if mb >= 10 {
+        msg.push((b'0' + (mb / 10 % 10) as u8) as char);
+    }
+    msg.push((b'0' + (mb % 10) as u8) as char);
+    msg.push_str("M, over heap");
+    msg
+}
+
+fn large_error(error: LargeVgzError) -> (&'static str, String, String) {
+    match error {
+        LargeVgzError::Read => {
+            let mut msg = String::from("file read err ");
+            push_code(&mut msg, files::last_err());
+            ("error", msg, String::from("large vgz"))
+        }
+        LargeVgzError::Size(size) => (
+            "error",
+            String::from("file size error"),
+            alloc::format!("size {size}"),
+        ),
+        LargeVgzError::TooLarge(size) => ("VGM", over_heap_msg(size), String::new()),
+        LargeVgzError::Decode => (
+            "VGM",
+            String::from("vgz decompress error"),
+            String::from("large vgz"),
+        ),
+    }
+}
+
+fn load_large_vgz_once(size: u32) -> Result<alloc::vec::Vec<u8>, LargeVgzError> {
+    let slot = files::slot();
+    if !files::read_slot_part(slot, size - 4, 4, STAGE_BASE) {
+        return Err(LargeVgzError::Read);
+    }
+    let tail = unsafe { core::slice::from_raw_parts(STAGE_BASE as *const u8, 4) };
+    let unpacked = u32::from_le_bytes([tail[0], tail[1], tail[2], tail[3]]);
+    if unpacked == 0 || unpacked > STREAM_VGM_MAX {
+        return Err(LargeVgzError::TooLarge(unpacked));
+    }
+
+    let t0 = chipbox_read(0x18);
+    let mut offset = 0u32;
+    let mut read_failed = false;
+    let result = decompress_gzip_stream(size as usize, unpacked as usize, |dst| {
+        let n = GZIP_INPUT_CHUNK.min((size - offset) as usize);
+        if !files::read_slot_part(slot, offset, n as u32, dst.as_mut_ptr() as u32) {
+            read_failed = true;
+            println!("file read err {} at {}", files::last_err(), offset);
+            return None;
+        }
+        offset += n as u32;
+        Some(n)
+    });
+    LOAD_MS.store(ticks_ms(t0), core::sync::atomic::Ordering::Relaxed);
+    DEC_MS.store(0, core::sync::atomic::Ordering::Relaxed);
+    if read_failed {
+        Err(LargeVgzError::Read)
+    } else {
+        result.map_err(|_| LargeVgzError::Decode)
+    }
+}
+
+fn load_large_vgz(
+    path: &str,
+    mut size: u32,
+    reopen: bool,
+) -> Result<alloc::vec::Vec<u8>, LargeVgzError> {
+    for attempt in 1..=3u32 {
+        if attempt > 1 {
+            if reopen {
+                if !files::open(path) {
+                    return Err(LargeVgzError::Read);
+                }
+                size = files::take_open_size().unwrap_or_else(|| File::size(files::slot()));
+            } else {
+                size = files::last_update_size(files::slot())
+                    .unwrap_or_else(|| File::size(files::slot()));
+                let t0 = chipbox_read(0x18);
+                while ticks_ms(t0) < 50 {
+                    core::hint::spin_loop();
+                }
+            }
+        }
+        if size <= STAGE_MAX || size == 0xFFFF_FFFF || size > SLOT_SIZE_MAX {
+            return Err(LargeVgzError::Size(size));
+        }
+        match load_large_vgz_once(size) {
+            Ok(data) if Header::parse(&data).is_ok() => return Ok(data),
+            Ok(_) | Err(LargeVgzError::Decode) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Err(LargeVgzError::Decode)
+}
+
+fn play_large_vgm(data: &[u8], pl: &PlayCtx) -> Ctl {
+    ctrl_mode(0x8000_0000);
+    vgm_play(data, pl)
+}
+
 /// Определение формата по магии и запуск
 fn dispatch(staged: &'static [u8], pl: &PlayCtx) -> Ctl {
     // Файл уже прочитан и проверен. До этой точки Load держит весь
@@ -2595,14 +2752,14 @@ fn dispatch(staged: &'static [u8], pl: &PlayCtx) -> Ctl {
 }
 
 /// Воспроизведение VGM/VGZ: два прохода лупа, затем следующий трек
-fn vgm_play(staged: &'static [u8], pl: &PlayCtx) -> Ctl {
-    // .vgz распаковываем в кучу; сырой .vgm играем прямо из staging-буфера
+fn vgm_play(staged: &[u8], pl: &PlayCtx) -> Ctl {
+    // .vgz распаковываем в кучу; большой путь передаёт уже готовый VGM.
     let decompressed;
     let data: &[u8] = if staged.len() >= 2 && staged[0..2] == vgm_core::GZIP_MAGIC {
         // Размер после распаковки лежит в последних четырёх байтах gzip.
-        // Куче 32 МБ, и рипы 32X с PWM разворачиваются в десятки: без
-        // этой проверки распаковка съедала кучу и падала с паникой уже
-        // после долгой загрузки. Лучше сказать сразу и с числом.
+        // Обычный decompress наращивает capacity постепенно, поэтому его
+        // предел остаётся 28 МиБ. Большие файлы уже распакованы отдельным
+        // поточным путём с точным резервированием результата.
         if staged.len() >= 4 {
             let n = staged.len();
             let isize_le = u32::from_le_bytes([
