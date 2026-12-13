@@ -28,10 +28,6 @@ LIMITS = {"shortname": 31, "description": 63, "author": 31,
           "url": 63, "version": 31, "date_release": 10}
 REQUIRED_JSON = ("core.json", "audio.json", "data.json", "input.json",
                  "interact.json", "variants.json", "video.json")
-# Сохраняем прежний путь Console: иначе обновление оставляет на карте два ядра.
-CORE_DIR_ALIASES = {
-    ("M4chanic", "PocketVGMConsole"): "M4chanic.PocketVGM",
-}
 
 
 def check_core(folder, root, bad, full):
@@ -65,10 +61,9 @@ def check_core(folder, root, bad, full):
             bad.append(f"{where}: {field} — {len(v)} символов при пределе {limit}")
 
     author, short = meta.get("author", ""), meta.get("shortname", "")
-    expected = CORE_DIR_ALIASES.get((author, short), f"{author}.{short}")
-    if where != expected:
+    if where != f"{author}.{short}":
         bad.append(f"{where}: имя папки не совпадает с author.shortname "
-                   f"({expected})")
+                   f"({author}.{short})")
 
     entries = core.get("cores", [])
     if not 1 <= len(entries) <= 8:

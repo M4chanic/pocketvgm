@@ -5,7 +5,7 @@
       "platform_ids": [
         "pocketvgm"
       ],
-      "shortname": "PocketVGMConsole",
+      "shortname": "PocketVGM",
       "description": "Chiptune jukebox for consoles and home computers",
       "author": "M4chanic",
       "url": "https://github.com/M4chanic/pocketvgm",
