@@ -80,8 +80,16 @@ than silently omitted.
 
 Opening a single tune also makes its folder available through Left/Right and
 the Select browser. APF gives a core no directory-listing command, so the
-updater writes `Assets/pocketvgm/common/index.txt`. Rebuild it after adding,
-removing or renaming music:
+updater writes `Assets/pocketvgm/common/index.txt`.
+
+After adding, removing or renaming music, run the included `pocketvgm` updater
+without arguments and choose **Rebuild Music Index** in its interactive menu:
+
+```sh
+python3 pocketvgm
+```
+
+To rebuild the index directly without opening the menu:
 
 ```sh
 python3 pocketvgm --index
@@ -178,21 +186,29 @@ packages starting with 0.3.0 are planned to omit that diagnostic menu item.
 
 ## Updating
 
-The release ZIP includes a Python 3 updater named `pocketvgm`. Run it from the
-SD-card root:
+The release ZIP includes a Python 3 updater named `pocketvgm`. Run it without
+arguments from the SD-card root to open its interactive menu:
 
 ```sh
-python3 pocketvgm                 # interactive menu
-python3 pocketvgm --channel dev   # latest development prerelease
-python3 pocketvgm --channel stable # latest stable release
-python3 pocketvgm --force         # reinstall the selected version
-python3 pocketvgm --index         # rebuild only the music index
+python3 pocketvgm
 ```
 
-The interactive menu shows the installed version and the latest stable and
-prerelease versions. It can update both cores, rebuild the index, reinstall a
-release, install a specific tag and switch channels. The repository is public,
-so no GitHub token is required; an optional token only raises API rate limits.
+The menu shows the installed version and the latest stable and prerelease
+versions. **Update All** updates both cores and rebuilds the music index;
+**Update Core** updates only the cores. The menu also offers index rebuilding,
+reinstallation, installation of a specific tag and channel switching.
+
+The same operations are available from the command line:
+
+```sh
+python3 pocketvgm --channel dev    # latest development prerelease
+python3 pocketvgm --channel stable # latest stable release
+python3 pocketvgm --force          # reinstall the selected version
+python3 pocketvgm --index          # rebuild only the music index
+```
+
+The repository is public, so no GitHub token is required; an optional token
+only raises API rate limits.
 
 ## Repository layout
 
