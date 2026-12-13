@@ -2939,6 +2939,14 @@ fn vgm_play(staged: &[u8], pl: &PlayCtx) -> Ctl {
     }
     if pcm_clk != 0 {
         chipbox_write(5, (((pcm_clk as u64 * 2) << 32) / CHIPBOX_CLK_HZ) as u32);
+        let iface = header.clocks.sega_pcm_iface;
+        let mask = (iface >> 16) as u8;
+        let (mask, shift) = if iface == 0 {
+            (0x70, 12)
+        } else {
+            (if mask == 0 { 0x70 } else { mask }, iface & 0x0F)
+        };
+        chipbox_write(0x18, mask as u32 | shift << 8);
     }
     if adpcm_clk != 0 {
         chipbox_write(7, (((adpcm_clk as u64) << 32) / CHIPBOX_CLK_HZ) as u32);

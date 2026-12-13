@@ -34,7 +34,7 @@ in each one and which parts remain approximate.
 | Hardware | Typical machines | Implementation |
 |---|---|---|
 | YM2151 | Sega/Konami/Namco/Taito boards, X68000 | Jotego JT51 |
-| SegaPCM | Sega Super Scaler / OutRun family | Jotego jtoutrun |
+| SegaPCM | Sega Super Scaler / OutRun family | Jotego jtoutrun, VGM bank shift/mask support |
 | MSM6258 | X68000 and Sega arcade recordings | Project-specific ADPCM RTL and PSRAM stream reader |
 | OKIM6295 | Capcom, Toaplan and other arcade boards | Jotego JT6295, PSRAM sample ROM, NMK112 bank switching |
 | K053260 | Konami arcade boards | Jotego jt053260, currently built with two channels |

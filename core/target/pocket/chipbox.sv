@@ -49,6 +49,7 @@
 //   0x15 RW — коэффициенты микса 3: [7:0] YM2612, [15:8] SN76489
 //   0x16 RW — фазовый инкремент clock-enable YM2612 (7.670453 МГц)
 //   0x17 RW — фазовый инкремент clock-enable SN76489 (3.579545 МГц)
+//   0x18 W  — банки SegaPCM: [7:0] маска, [11:8] сдвиг из VGM interface
 //   0x2C RW — фильтр Mega Drive: 0 Model 1, 1 Model 2, 2 минимальный, 3 выкл.
 //   0x3E RW — FM DAC Mega Drive: 0 YM3438, 1 YM2612 (ladder effect)
 //   0x38 W  — фазовый инкремент uPD7759 (по умолчанию 640 кГц)
@@ -382,12 +383,14 @@ module chipbox #(
   reg up_pending = 0;
 
 `ifdef M4_HAS_ARCADE
-  wire [18:0] pcm_rom_addr_w;
+  wire [20:0] pcm_rom_addr_w;
   wire pcm_rom_cs;
+  reg [7:0] pcm_bank_mask = 8'h70;
+  reg [3:0] pcm_bank_shift = 4'd12;
   reg rom_cs_prev = 0;
   reg rom_pending = 0;
   reg rom_wait_data = 0;
-  reg [17:0] rom_word = 0;
+  reg [19:0] rom_word = 0;
   reg rom_byte = 0;
   reg [7:0] pcm_rom_data_r = 0;
 `endif
@@ -542,7 +545,7 @@ module chipbox #(
     rom_cs_prev <= pcm_rom_cs;
     if (pcm_rom_cs && !rom_cs_prev) begin
       rom_pending <= 1;
-      rom_word <= pcm_rom_addr_w[18:1];
+      rom_word <= pcm_rom_addr_w[20:1];
       rom_byte <= pcm_rom_addr_w[0];
     end
     if (mem_rdata_valid && rom_wait_data) begin
@@ -930,6 +933,7 @@ module chipbox #(
           6'h24: {okim_ss, okim_gain} <= data_write[8:0];
           6'h25: k060_phase_inc <= data_write;
           6'h26: k060_gain <= data_write[7:0];
+          6'h18: {pcm_bank_shift, pcm_bank_mask} <= data_write[11:0];
 `endif
           5'h10: gb_phase_inc <= data_write;
           5'h11: begin
@@ -1315,6 +1319,8 @@ module chipbox #(
       .rst(chip_reset),
       .clk(clk),
       .cen(cen_pcm),
+      .bank_mask(pcm_bank_mask),
+      .bank_shift(pcm_bank_shift),
 
       .debug_bus(8'h0),
       .st_dout(),

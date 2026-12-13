@@ -1049,6 +1049,67 @@ static int okim_nmk_selftest(const char* out, double seconds) {
     return ok ? 0 : 1;
 }
 
+// У SegaPCM размер банка и расположение его битов задаёт плата. Постоянный
+// положительный отсчёт кладём только по адресу из VGM interface: прежняя
+// схема Out Run попадёт в отрицательный либо нулевой соседний банк.
+static int sega_pcm_selftest() {
+    struct Case { const char* name; uint8_t mask, shift, enable; };
+    static const Case cases[] = {
+        {"Out Run", 0x70, 12, 0x40},
+        {"Space Harrier", 0x70, 11, 0x40},
+        {"Galaxy Force II", 0xF8, 13, 0xF8},
+        {"mask F0", 0xF0, 12, 0x80},
+    };
+    bool all_ok = true;
+    for (const auto& c : cases) {
+        Tb tb;
+        std::fill(tb.mem.begin(), tb.mem.end(), 0x80);
+        uint32_t expected = ((uint32_t)(c.enable & c.mask) << c.shift) | 0x23;
+        uint32_t legacy = ((uint32_t)((c.enable >> 4) & 7) << 16) | 0x23;
+        tb.mem[expected] = 0xFF;
+        if (legacy != expected) tb.mem[legacy] = 0x00;
+
+        mute_all(tb);
+        tb.wb(5, true, 0x80000000u);
+        tb.wb(6, true, 64u << 16);
+        tb.wb(0x18, true, c.mask | (uint32_t)c.shift << 8);
+        tb.wb(2, true, 1);
+        for (int i = 0; i < 2048; i++) tb.step();
+        tb.wb(2, true, 0);
+        for (int i = 0; i < 1200; i++) tb.step();
+
+        auto wr = [&](uint8_t addr, uint8_t data) {
+            tb.wb(0, true, 0x30000000u | (uint32_t)addr << 8 | data);
+        };
+        wr(0x86, 1);
+        wr(0x84, 0x23);
+        wr(0x85, 0);
+        wr(0x04, 0x23);
+        wr(0x05, 0);
+        wr(0x06, 1);
+        wr(0x07, 0);
+        wr(0x02, 127);
+        wr(0x03, 127);
+        wr(0x86, c.enable | 2);
+        uint64_t cycles = tb.cycle + (uint64_t)(0.05 * CLK_HZ);
+        while (tb.cycle < cycles) tb.step();
+
+        size_t first = tb.pcm.size() / 4;
+        int64_t sum = 0;
+        size_t count = 0;
+        for (size_t i = first; i < tb.pcm.size() / 2; i++) {
+            sum += tb.pcm[2 * i];
+            count++;
+        }
+        int mean = count ? (int)(sum / count) : 0;
+        bool ok = mean > 500;
+        fprintf(stderr, "селфтест SegaPCM %-15s mask=%02X shift=%u addr=%06X mean=%d → %s\n",
+                c.name, c.mask, c.shift, expected, mean, ok ? "OK" : "FAIL");
+        all_ok &= ok;
+    }
+    return all_ok ? 0 : 1;
+}
+
 // Селфтест K053260: кладём PCM-синус (8-бит знак) в PSRAM по K060_BASE,
 // настраиваем канал 0 (start/length/pitch/vol/pan), даём keyon по фронту
 // и проверяем звук. Один из 4 каналов с общим ROM через round-robin фетч.
@@ -1827,6 +1888,7 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--scc-selftest")) { return scc_selftest(out, 1.0); }
         else if (!strcmp(argv[i], "--okim-selftest")) { return okim_selftest(out, 1.0); }
         else if (!strcmp(argv[i], "--okim-nmk-selftest")) { return okim_nmk_selftest(out, 0.2); }
+        else if (!strcmp(argv[i], "--sega-pcm-selftest")) { return sega_pcm_selftest(); }
         else if (!strcmp(argv[i], "--k060-selftest")) { return k060_selftest(out, 1.0); }
         else if (!strcmp(argv[i], "--upd-selftest")) { return upd_selftest(out); }
         else if (!strcmp(argv[i], "--ws-selftest")) { return ws_selftest(out); }
@@ -1861,6 +1923,7 @@ int main(int argc, char** argv) {
     uint32_t ym_clk = rd32(d, 0x30) & 0x3FFFFFFF;
     uint32_t ay_clk = hdr_end >= 0x78 ? rd32(d, 0x74) & 0x3FFFFFFF : 0;
     uint32_t pcm_clk = hdr_end >= 0x3C ? rd32(d, 0x38) & 0x3FFFFFFF : 0;
+    uint32_t pcm_iface = hdr_end >= 0x40 && version >= 0x151 ? rd32(d, 0x3C) : 0;
     uint32_t adpcm_clk = hdr_end >= 0x94 ? rd32(d, 0x90) & 0x3FFFFFFF : 0;
     uint8_t adpcm_flags = hdr_end >= 0x95 ? d[0x94] : 0;
     uint32_t upd_clk = hdr_end >= 0x90 ? rd32(d, 0x8C) & 0x3FFFFFFF : 0;
@@ -2345,6 +2408,10 @@ int main(int argc, char** argv) {
     if (pcm_clk) {
         double inc = (double)pcm_clk * 2.0 / CLK_HZ * 4294967296.0;
         tb.wb(5, true, inc >= 4294967295.0 ? 0xFFFFFFFFu : (uint32_t)(inc + 0.5));
+        uint32_t mask = (pcm_iface >> 16) & 0xFF;
+        if (!pcm_iface) { mask = 0x70; pcm_iface = 12; }
+        if (!mask) mask = 0x70;
+        tb.wb(0x18, true, mask | (pcm_iface & 0x0F) << 8);
     }
     // Глушим всё до того, как расставим гейны этого файла: иначе чип,
     // которого в файле нет, подмешивает свой холостой уровень.

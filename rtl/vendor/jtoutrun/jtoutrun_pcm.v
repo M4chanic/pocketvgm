@@ -28,6 +28,8 @@ module jtoutrun_pcm #(parameter
     input              rst,
     input              clk,
     input              cen, // original clock was 16MHz
+    input        [7:0] bank_mask,
+    input        [3:0] bank_shift,
 
     input        [7:0] debug_bus,
     output reg   [7:0] st_dout,
@@ -40,7 +42,7 @@ module jtoutrun_pcm #(parameter
     input              cpu_cs,
 
     // ROM interface
-    output reg  [18:0] rom_addr,
+    output reg  [20:0] rom_addr,
     input       [ 7:0] rom_data,
     input              rom_ok,
     output reg         rom_cs,
@@ -53,7 +55,7 @@ module jtoutrun_pcm #(parameter
 
 wire        we = cpu_cs & ~cpu_rnw;
 reg  [ 3:0] st;
-wire [ 2:0] bank;
+wire [20:0] bank_offset;
 wire [ 7:0] cfg_data;
 reg  [ 3:0] cur_ch;
 reg  [ 4:0] cfg_addr;
@@ -73,7 +75,7 @@ reg  signed [15:0] acc_l, acc_r;
 reg  signed [WD-1:0] mul_clip, buf_r;
 
 
-assign bank     = cfg_en[6:4];
+assign bank_offset = {13'd0, cfg_en & bank_mask} << bank_shift;
 assign pcm_data = rom_data - 8'h80;
 
 // only AW=8 is needed for the CPU. Using AW=9
@@ -202,7 +204,7 @@ always @(posedge clk) begin
             end
             8: if( !cfg_en[0] ) begin
                 rom_cs   <= 1;
-                rom_addr <= { bank, cur_addr[23:8] };
+                rom_addr <= bank_offset | {5'd0, cur_addr[23:8]};
                 cur_addr <= cur_addr + { 16'd0, delta };
             end
             12: vol_left  <= {1'b0, cfg_data[6:0]};
