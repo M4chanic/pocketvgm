@@ -20,7 +20,7 @@ from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PKG = os.path.join(ROOT, "core", "pkg", "pocket")
-CORE_DIR = "M4chanic.PocketVGM"
+CORE_DIRS = ("M4chanic.PocketVGM", "M4chanic.PocketVGMArcade")
 FONT_RS = os.path.join(ROOT, "core", "lang", "rust", "examples", "player", "src", "font.rs")
 PLATFORM_SOURCE = os.path.join(ROOT, "artwork", "pocketvgm_platform.png")
 ICON_SOURCE = os.path.join(ROOT, "artwork", "pocketvgm_icon.png")
@@ -113,7 +113,8 @@ def make_icon(preview_dir):
     im = Image.open(ICON_SOURCE).convert("L")
     assert im.size == (36, 36), im.size
     im.save(os.path.join(preview_dir, "icon_preview.png"))
-    encode(im, os.path.join(PKG, "Cores", CORE_DIR, "icon.bin"))
+    for core_dir in CORE_DIRS:
+        encode(im, os.path.join(PKG, "Cores", core_dir, "icon.bin"))
 
 
 if __name__ == "__main__":
