@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Генератор обложки и иконки ядра PocketVGM (пиксель-арт «звуковые чипы»).
+"""Конвертер выбранных PNG-исходников из artwork/ в обложку и иконку PocketVGM.
 
 Формат картинок Analogue Pocket (выяснен по стоковым файлам):
 16 бит на пиксель little-endian, используется только младший байт (серый
@@ -22,6 +22,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PKG = os.path.join(ROOT, "core", "pkg", "pocket")
 CORE_DIR = "M4chanic.PocketVGM"
 FONT_RS = os.path.join(ROOT, "core", "lang", "rust", "examples", "player", "src", "font.rs")
+PLATFORM_SOURCE = os.path.join(ROOT, "artwork", "pocketvgm_platform.png")
+ICON_SOURCE = os.path.join(ROOT, "artwork", "pocketvgm_icon.png")
 
 BRIGHT, MID, DIM, BODY = 230, 140, 70, 40
 
@@ -101,30 +103,15 @@ def encode(img, path):
 
 
 def make_platform(preview_dir):
-    im = Image.new("L", (521, 165), 0)
-    px = im.load()
-    draw_text(px, 24, 30, "Pocket", MID, 3)
-    draw_text(px, 24 + 6 * 24, 30, "VGM", BRIGHT, 3)
-    draw_text(px, 26, 62, "VGM NSF GBS SID MIDI", MID)
-    square_wave(px, 24, 285, 120, 16, 28, BRIGHT)
-    dip_chip(px, 318, 16, 92, 26, "YM2151")
-    dip_chip(px, 352, 68, 92, 26, "2A03")
-    dip_chip(px, 318, 120, 92, 26, "SID6581")
+    im = Image.open(PLATFORM_SOURCE).convert("L")
+    assert im.size == (521, 165), im.size
     im.save(os.path.join(preview_dir, "platform_preview.png"))
     encode(im, os.path.join(PKG, "Platforms", "_images", "pocketvgm.bin"))
 
 
 def make_icon(preview_dir):
-    im = Image.new("L", (36, 36), 0)
-    px = im.load()
-    x, y, w, h = 5, 8, 25, 19
-    for lx in range(x + 3, x + w - 2, 6):
-        rect(px, lx, y - 3, lx + 1, y - 1, MID)
-        rect(px, lx, y + h + 1, lx + 1, y + h + 3, MID)
-    rect(px, x, y, x + w, y + h, BODY)
-    frame(px, x, y, x + w, y + h, BRIGHT)
-    rect(px, x, y + h // 2 - 2, x + 1, y + h // 2 + 2, 0)
-    draw_text(px, x + 5, y + (h - 7) // 2, "M4", BRIGHT)
+    im = Image.open(ICON_SOURCE).convert("L")
+    assert im.size == (36, 36), im.size
     im.save(os.path.join(preview_dir, "icon_preview.png"))
     encode(im, os.path.join(PKG, "Cores", CORE_DIR, "icon.bin"))
 
