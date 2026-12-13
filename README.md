@@ -126,8 +126,8 @@ not fit the normal staging buffer use a separate streaming decompressor.
 | Machine / board family | Formats | Sound hardware |
 |---|---|---|
 | Sharp X68000 | `.vgm` `.vgz` | YM2151 + MSM6258 |
-| Sega arcade, including OutRun-family recordings | `.vgm` `.vgz` | YM2151, SegaPCM, MSM6258 |
-| Boards using OKIM6295 | `.vgm` `.vgz` | OKIM6295 |
+| Sega Super Scaler / OutRun-family arcade | `.vgm` `.vgz` | YM2151 + SegaPCM with VGM bank mapping; MSM6258 where required |
+| Capcom, Toaplan, NMK, Jaleco and other boards using OKIM6295 | `.vgm` `.vgz` | OKIM6295, including NMK112 sample-bank switching |
 | Konami boards using K053260 | `.vgm` `.vgz` | K053260, two channels in the current build |
 
 Support is chip-based, not a whitelist of games. A recording works when its
