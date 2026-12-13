@@ -2480,7 +2480,8 @@ int main(int argc, char** argv) {
         // в него уходит clock*2/pre. Раньше в FM шёл мастер-клок, а в SSG
         // его четверть всегда — у YM2203 обе части играли октавой ниже.
         uint32_t pre = ym2608_clk ? 2 : 1;
-        tb.wb(0x16, true, (uint32_t)((double)opn_clk * 2 / pre / CLK_HZ * 4294967296.0 + 0.5));
+        double fm_inc = (double)opn_clk * 2 / pre / CLK_HZ * 4294967296.0;
+        tb.wb(0x16, true, fm_inc >= 4294967295.0 ? 0xFFFFFFFFu : (uint32_t)(fm_inc + 0.5));
         tb.wb(4, true, (uint32_t)((double)opn_clk / (2 * pre) / CLK_HZ * 4294967296.0 + 0.5));
     }
     if (adpcm_clk) {
