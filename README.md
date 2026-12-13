@@ -2,7 +2,7 @@
 
 **An openFPGA chiptune player for Analogue Pocket, built around FPGA sound-chip cores.**
 
-![PocketVGM and PocketVGMArcade in the Analogue Pocket openFPGA menu](docs/images/pocketvgm-openfpga-menu.png)
+![PocketVGM platform artwork](docs/images/pocketvgm-openfpga-menu.png)
 
 PocketVGM plays VGM/VGZ, GYM, NSF and GBS music through hardware recreations
 of classic sound chips in the Pocket's Cyclone V FPGA. A RISC-V soft core
