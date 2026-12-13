@@ -76,10 +76,6 @@ supported. PocketVGM checks the required chips before playback and asks for
 the other core when appropriate. Known unsupported chips are reported rather
 than silently omitted.
 
-Commodore 64 SID and General MIDI support exist as development work, but are
-not exposed by the release Load menus. SID hardware is excluded from release
-bitstreams to leave room for the console chips.
-
 ### Playlists and library indexing
 
 Opening a single tune also makes its folder available through Left/Right and
