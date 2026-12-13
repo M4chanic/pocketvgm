@@ -1,3 +1,3 @@
-PocketVGM by M4chanic
+PocketVGM Console by M4chanic
 Chiptune jukebox for Analogue Pocket
 https://github.com/M4chanic/pocketvgm

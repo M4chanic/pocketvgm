@@ -182,7 +182,7 @@ The detailed chip inventory and measured FPGA utilization are in
 Core Settings also provides stereo/narrow/mono output, Mega Drive output
 filter and FM DAC options, NES filtering and the optional PC Engine AV
 Booster filter. Development prereleases include Developer info; stable
-packages starting with 0.3.0 are planned to omit that diagnostic menu item.
+packages omit that diagnostic menu item.
 
 ## Updating
 

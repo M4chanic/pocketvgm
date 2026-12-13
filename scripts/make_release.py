@@ -58,13 +58,23 @@ def md5(path):
     return h.hexdigest()
 
 
+def remove_developer_info(path):
+    interact = json.loads(path.read_text())
+    variables = interact["interact"]["variables"]
+    kept = [v for v in variables if v.get("name") != "Developer info"]
+    if len(kept) != len(variables) - 1:
+        sys.exit("в interact.json должен быть ровно один пункт Developer info")
+    interact["interact"]["variables"] = kept
+    path.write_text(json.dumps(interact, ensure_ascii=False, indent=2) + "\n")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("version", help="версия, например 0.2.1")
     ap.add_argument("--run", help="id прогона CI; по умолчанию последний удачный")
     ap.add_argument("--out", default=None, help="куда складывать (по умолчанию временный каталог)")
     ap.add_argument("--prerelease", action="store_true",
-                    help="апдейтер в пакете по умолчанию выбирает dev-релизы")
+                    help="dev-канал апдейтера и пункт Developer info")
     a = ap.parse_args()
 
     if a.run:
@@ -86,6 +96,8 @@ def main():
     # Раскладка ровно как в джобе package
     shutil.copytree(ROOT / "core" / "pkg" / "pocket", dist)
     cores = dist / "Cores"
+    if not a.prerelease:
+        remove_developer_info(cores / "M4chanic.PocketVGM" / "interact.json")
     # Консольному ядру — только его битстрим: механизм вариантов у
     # openFPGA не работает, и второй элемент cores[] был недостижим
     shutil.copy(art / "pocketvgm.rev", cores / "M4chanic.PocketVGM" / "pocketvgm.rev")
