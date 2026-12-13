@@ -1,9 +1,8 @@
 # Sound hardware and FPGA budget
 
-PocketVGM is an audio-player core, not a collection of complete console
-emulators. The RISC-V/Rust side reads files and controls playback. The sound
-chips, VGM command sequencer, optional NSF/GBS CPUs, mixer and output stages
-are implemented in FPGA logic.
+PocketVGM is an FPGA audio-player core. The RISC-V/Rust side reads files and
+controls playback, while dedicated FPGA cores implement the sound chips, VGM
+command sequencer, NSF/GBS CPUs, mixer and output stages.
 
 The Analogue Pocket Cyclone V cannot hold every supported block at once, so
 the package contains two bitstreams. This document describes what is actually
