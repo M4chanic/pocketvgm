@@ -980,6 +980,75 @@ static int okim_selftest(const char* out, double seconds) {
     return ok ? 0 : 1;
 }
 
+static int okim_nmk_selftest(const char* out, double seconds) {
+    Tb tb;
+    const uint32_t OKIM_BASE = 0x100000;
+    const uint32_t start = 0x400, stop = 0x4000;
+    for (uint32_t bank = 0; bank < 2; bank++) {
+        uint32_t base = OKIM_BASE + bank * 0x10000;
+        tb.mem[base + 0] = (start >> 16) & 3;
+        tb.mem[base + 1] = (start >> 8) & 0xFF;
+        tb.mem[base + 2] = start & 0xFF;
+        tb.mem[base + 3] = (stop >> 16) & 3;
+        tb.mem[base + 4] = (stop >> 8) & 0xFF;
+        tb.mem[base + 5] = stop & 0xFF;
+        for (uint32_t a = start; a <= stop; a++)
+            tb.mem[base + a] = bank == 0
+                ? (((a >> 2) & 1) ? 0x00 : 0x88)
+                : (((a >> 2) & 1) ? 0xFF : 0x77);
+    }
+
+    tb.wb(6, true, 0);
+    tb.wb(0xC, true, 0);
+    tb.wb(0x15, true, 0);
+    tb.wb(0x22, true, 0);
+    tb.wb(0x24, true, (1u << 8) | 64);
+    tb.wb(0x23, true, (uint32_t)(1000000.0 / CLK_HZ * 4294967296.0 + 0.5));
+    tb.wb(2, true, 1);
+    for (int i = 0; i < 2048; i++) tb.step();
+    tb.wb(2, true, 0);
+    for (int i = 0; i < 1200; i++) tb.step();
+
+    auto okim = [&](int addr, int data) {
+        tb.wb(0, true, 0xF1000000u | (addr & 0xFF) << 8 | (data & 0xFF));
+    };
+    okim(0x0E, 0x81);
+    okim(0x10, 0);
+    okim(0x11, 0);
+    okim(0x12, 0);
+    okim(0x13, 0);
+    okim(0x00, 0x80);
+    okim(0x00, 0x10);
+
+    auto run = [&](double secs) {
+        uint64_t target = tb.cycle + (uint64_t)(secs * CLK_HZ);
+        while (tb.cycle < target) tb.step();
+    };
+    auto span_since = [&](size_t first) {
+        int lo = 32767, hi = -32768;
+        for (size_t i = first; i < tb.pcm.size() / 2; i++) {
+            lo = std::min(lo, (int)tb.pcm[2 * i]);
+            hi = std::max(hi, (int)tb.pcm[2 * i]);
+        }
+        return hi - lo;
+    };
+    run(seconds / 2);
+    size_t split = tb.pcm.size() / 2;
+    run(seconds / 2);
+    int quiet = span_since(split / 2);
+    okim(0x10, 1);
+    split = tb.pcm.size() / 2;
+    run(seconds);
+    size_t second = split + (tb.pcm.size() / 2 - split) / 2;
+    int loud = span_since(second);
+    uint32_t rate = (uint32_t)((double)tb.pcm.size() / 2 / (tb.cycle / CLK_HZ) + 0.5);
+    write_wav_file(out, tb.pcm, rate);
+    bool ok = quiet < 1000 && loud > 1000;
+    fprintf(stderr, "селфтест NMK112: bank 0 span=%d, bank 1 span=%d → %s\n",
+            quiet, loud, ok ? "OK" : "FAIL");
+    return ok ? 0 : 1;
+}
+
 // Селфтест K053260: кладём PCM-синус (8-бит знак) в PSRAM по K060_BASE,
 // настраиваем канал 0 (start/length/pitch/vol/pan), даём keyon по фронту
 // и проверяем звук. Один из 4 каналов с общим ROM через round-robin фетч.
@@ -1757,6 +1826,7 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--huc-selftest")) { return huc_selftest(out, max_seconds > 0 ? max_seconds : 1.0); }
         else if (!strcmp(argv[i], "--scc-selftest")) { return scc_selftest(out, 1.0); }
         else if (!strcmp(argv[i], "--okim-selftest")) { return okim_selftest(out, 1.0); }
+        else if (!strcmp(argv[i], "--okim-nmk-selftest")) { return okim_nmk_selftest(out, 0.2); }
         else if (!strcmp(argv[i], "--k060-selftest")) { return k060_selftest(out, 1.0); }
         else if (!strcmp(argv[i], "--upd-selftest")) { return upd_selftest(out); }
         else if (!strcmp(argv[i], "--ws-selftest")) { return ws_selftest(out); }
@@ -2187,6 +2257,11 @@ int main(int argc, char** argv) {
         else if (cmd == 0xB7) {
             if (d[pos] & 0x80) drop2++;  // бит 7 — второй экземпляр, не адрес
             else cmds.push_back(0x40000000u | (d[pos] & 3) << 8 | d[pos+1]);
+            pos += 2;
+        }
+        else if (cmd == 0xB8) {
+            if (d[pos] & 0x80) drop2++;
+            else cmds.push_back(0xF1000000u | (d[pos] & 0x7F) << 8 | d[pos + 1]);
             pos += 2;
         }
         else if (cmd == 0x93) {

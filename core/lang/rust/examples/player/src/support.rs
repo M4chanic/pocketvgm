@@ -72,9 +72,6 @@ pub fn unsupported_name(c: &Clocks) -> Option<&'static str> {
     if c.upd7759 != 0 && !c.upd7759_slave {
         return Some("uPD7759 master ROM");
     }
-    if c.second_chip {
-        return Some("second chip instance");
-    }
     NAMES.iter().enumerate().find_map(|(i, name)| {
         if c.unsupported & (1 << i) != 0 {
             Some(*name)
@@ -82,6 +79,13 @@ pub fn unsupported_name(c: &Clocks) -> Option<&'static str> {
             None
         }
     })
+}
+
+pub fn unsupported_command(cmd: u8) -> Option<&'static str> {
+    match cmd {
+        0xBF => Some("GA20"),
+        _ => None,
+    }
 }
 
 pub fn check(core: CoreKind, c: &Clocks) -> Result<(), Problem> {
@@ -154,15 +158,6 @@ mod tests {
             check(CoreKind::Console, &master),
             Err(Problem::Unsupported("uPD7759 master ROM"))
         );
-        let dual = Clocks {
-            ym2612: 7_670_453,
-            second_chip: true,
-            ..Clocks::default()
-        };
-        assert_eq!(
-            check(CoreKind::Console, &dual),
-            Err(Problem::Unsupported("second chip instance"))
-        );
         let qs = Clocks {
             unsupported: 1 << 9,
             ..Clocks::default()
@@ -171,6 +166,23 @@ mod tests {
             check(CoreKind::Console, &qs),
             Err(Problem::Unsupported("QSound"))
         );
+    }
+
+    #[test]
+    fn declared_but_unused_second_chip_does_not_block_playback() {
+        let c = Clocks {
+            ym2151: 4_000_000,
+            okim6295: 1_000_000,
+            second_chip: true,
+            ..Clocks::default()
+        };
+        assert_eq!(check(CoreKind::Arcade, &c), Ok(()));
+    }
+
+    #[test]
+    fn ga20_is_detected_from_the_command_stream() {
+        assert_eq!(unsupported_command(0xBF), Some("GA20"));
+        assert_eq!(unsupported_command(0xB8), None);
     }
 
     #[test]

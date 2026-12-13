@@ -3627,8 +3627,8 @@ fn vgm_play(staged: &[u8], pl: &PlayCtx) -> Ctl {
             Ok(Event::Write { chip: Chip::Okim6258, addr, data: d, .. }) => {
                 sink.push(OP_ADPCM | ((addr & 3) as u32) << 8 | d as u32);
             }
-            Ok(Event::Write { chip: Chip::Okim6295, data: d, .. }) => {
-                sink.push(OP_EXT | EXT_OKIM | d as u32);
+            Ok(Event::Write { chip: Chip::Okim6295, addr, data: d, .. }) => {
+                sink.push(OP_EXT | EXT_OKIM | (addr as u32) << 8 | d as u32);
             }
             Ok(Event::DataBlock { kind: 0x8B, start, len }) if len >= 8 => {
                 // ROM-образ OKIM6295: [u32 полный размер][u32 смещение][данные]
@@ -3704,10 +3704,15 @@ fn vgm_play(staged: &[u8], pl: &PlayCtx) -> Ctl {
                     ui::progress(el.min(total_s), total_s, diag_ff(&mut fbuf));
                 }
             }
-            // Отброшенное осознанно. Ветки нужны явные: ниже стоит
-            // «Ok(_) => {}», и молчаливое проглатывание этих двух команд
-            // как раз и было дефектом.
-            Ok(Event::SecondChip { .. }) => bump(&DROP2),
+            Ok(Event::Write { chip: Chip::Unknown(cmd), .. }) => {
+                if let Some(chip) = support::unsupported_command(cmd) {
+                    return error_wait2("unsupported", chip, "used by this track");
+                }
+            }
+            Ok(Event::SecondChip { .. }) => {
+                bump(&DROP2);
+                return error_wait2("unsupported", "second chip instance", "used by this track");
+            }
             // Маска второго чипа: играть её нечем, считаем как отброшенное
             Ok(Event::GgStereo { .. }) => bump(&DROP_GG),
             Ok(Event::End) => {

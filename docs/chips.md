@@ -36,13 +36,14 @@ in each one and which parts remain approximate.
 | YM2151 | Sega/Konami/Namco/Taito boards, X68000 | Jotego JT51 |
 | SegaPCM | Sega Super Scaler / OutRun family | Jotego jtoutrun |
 | MSM6258 | X68000 and Sega arcade recordings | Project-specific ADPCM RTL and PSRAM stream reader |
-| OKIM6295 | Capcom, Toaplan and other arcade boards | Jotego JT6295, PSRAM sample ROM |
+| OKIM6295 | Capcom, Toaplan and other arcade boards | Jotego JT6295, PSRAM sample ROM, NMK112 bank switching |
 | K053260 | Konami arcade boards | Jotego jt053260, currently built with two channels |
 
 YM2612, SN76489 and OPL3 are shared with the Arcade bitstream. The larger
 home-only blocks listed above are not. Conversely, Console does not contain
-the large arcade-only blocks. The firmware checks a file's chip clocks before
-playback and names the required core.
+the large arcade-only blocks. The firmware checks chip clocks before playback,
+checks actual commands during playback and names the required core or an
+unsupported chip.
 
 ## Known approximations and omissions
 

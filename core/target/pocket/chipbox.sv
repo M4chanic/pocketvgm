@@ -453,8 +453,22 @@ module chipbox #(
   reg okim_pending = 0;
   reg okim_wait = 0;
   reg okim_req_byte = 0;
-  reg [17:0] okim_req_addr = 0;
-  reg [17:0] okim_fetched_addr = 18'h3FFFF;
+  reg [23:0] okim_req_addr = 0;
+  reg [23:0] okim_fetched_addr = 24'hFFFFFF;
+  reg okim_nmk_invalidate = 0;
+  reg [7:0] okim_nmk_mode = 0;
+  reg [7:0] okim_nmk_bank0 = 0, okim_nmk_bank1 = 0;
+  reg [7:0] okim_nmk_bank2 = 0, okim_nmk_bank3 = 0;
+  wire okim_nmk_table = okim_rom_addr < 18'h400 && okim_nmk_mode[7];
+  wire [1:0] okim_nmk_bank_idx = okim_nmk_table
+      ? okim_rom_addr[9:8] : okim_rom_addr[17:16];
+  wire [7:0] okim_nmk_bank = okim_nmk_bank_idx == 0 ? okim_nmk_bank0
+      : okim_nmk_bank_idx == 1 ? okim_nmk_bank1
+      : okim_nmk_bank_idx == 2 ? okim_nmk_bank2 : okim_nmk_bank3;
+  wire [15:0] okim_nmk_offset = okim_nmk_table
+      ? {6'b0, okim_rom_addr[9:0]} : okim_rom_addr[15:0];
+  wire [23:0] okim_mapped_addr = okim_nmk_mode == 0
+      ? {6'b0, okim_rom_addr} : {okim_nmk_bank, okim_nmk_offset};
 `endif
 
   // ROM-выборка K053260: один фетчер по кругу для 4 канальных адресов
@@ -602,16 +616,25 @@ module chipbox #(
 `endif
 
 `ifdef M4_HAS_ARCADE
-    // ROM-выборка OKIM6295: запрос при рассинхроне адреса
-    if (okim_rom_addr != okim_fetched_addr && !okim_pending && !okim_wait) begin
-      okim_pending <= 1;
-      okim_rom_ok <= 0;
-    end
-    if (mem_rdata_valid && okim_wait) begin
-      okim_rom_data_r <= okim_req_byte ? mem_rdata[15:8] : mem_rdata[7:0];
-      okim_fetched_addr <= okim_req_addr;
+    if (chip_reset) begin
+      okim_pending <= 0;
       okim_wait <= 0;
-      okim_rom_ok <= 1;
+      okim_rom_ok <= 0;
+      okim_fetched_addr <= 24'hFFFFFF;
+    end else begin
+      // NMK112 отображает исходный адрес JT6295 в банки PSRAM.
+      if ((okim_mapped_addr != okim_fetched_addr || !okim_rom_ok
+          || okim_nmk_invalidate) && !okim_pending && !okim_wait) begin
+        okim_pending <= 1;
+        okim_rom_ok <= 0;
+      end
+      if (okim_nmk_invalidate) okim_rom_ok <= 0;
+      if (mem_rdata_valid && okim_wait) begin
+        okim_rom_data_r <= okim_req_byte ? mem_rdata[15:8] : mem_rdata[7:0];
+        okim_fetched_addr <= okim_req_addr;
+        okim_wait <= 0;
+        if (!okim_nmk_invalidate) okim_rom_ok <= 1;
+      end
     end
 `endif
 
@@ -736,9 +759,9 @@ module chipbox #(
         rom_wait_data <= 1;
       end else if (okim_pending) begin
         mem_rd <= 1;
-        mem_addr <= OKIM_BASE_WORD + {5'b0, okim_rom_addr[17:1]};
-        okim_req_byte <= okim_rom_addr[0];
-        okim_req_addr <= okim_rom_addr;
+        mem_addr <= OKIM_BASE_WORD + okim_mapped_addr[22:1];
+        okim_req_byte <= okim_mapped_addr[0];
+        okim_req_addr <= okim_mapped_addr;
         okim_pending <= 0;
         okim_wait <= 1;
       end else if (k060_pending) begin
@@ -1467,9 +1490,8 @@ module chipbox #(
 `endif
 
   // --------------------------------------------------------------------
-  // OKIM6295 (jt6295): ADPCM с сэмплами из PSRAM. АРКАДНЫЙ чип — вынесен из
-  // битстрима под M4_SIM (см. историю площади, docs/chips.md): в железо идут
-  // только домашние чипы, аркадные держатся в симуляции как задел.
+  // OKIM6295 (jt6295): ADPCM с сэмплами из PSRAM. NMK112 отображает
+  // исходный rom_addr в четыре банка по регистрам 0x0E и 0x10-0x13.
 `ifdef M4_HAS_ARCADE
   reg okim_wrn = 1;
   reg [7:0] okim_din = 0;
@@ -3098,6 +3120,9 @@ module chipbox #(
 `endif
 
   always @(posedge clk) begin
+`ifdef M4_HAS_ARCADE
+    okim_nmk_invalidate <= 0;
+`endif
 `ifdef M4_HAS_HOME
     huc_wr <= 0;   // однотактовый строб: гасится там же, где взводится
     fds_wr <= 0;
@@ -3138,6 +3163,11 @@ module chipbox #(
 `endif
 `ifdef M4_HAS_ARCADE
       okim_wrn <= 1;
+      okim_nmk_mode <= 0;
+      okim_nmk_bank0 <= 0;
+      okim_nmk_bank1 <= 0;
+      okim_nmk_bank2 <= 0;
+      okim_nmk_bank3 <= 0;
       k060_cs <= 0;
       k060_wr_n <= 1;
 `endif
@@ -3372,10 +3402,29 @@ module chipbox #(
 `endif
 `ifdef M4_HAS_ARCADE
                 EXT_OKIM: begin
-                  // один байт команды в OKIM6295: импульс wrn 1->0
-                  okim_din <= fifo_q[7:0];
-                  okim_wrn <= 0;
-                  state <= S_OKIM;
+                  case (fifo_q[15:8])
+                    8'h00: begin
+                      okim_din <= fifo_q[7:0];
+                      okim_wrn <= 0;
+                      state <= S_OKIM;
+                    end
+                    8'h0E: begin
+                      okim_nmk_mode <= fifo_q[7:0];
+                      okim_nmk_invalidate <= 1;
+                      state <= S_IDLE;
+                    end
+                    8'h10, 8'h11, 8'h12, 8'h13: begin
+                      case (fifo_q[9:8])
+                        0: okim_nmk_bank0 <= fifo_q[7:0];
+                        1: okim_nmk_bank1 <= fifo_q[7:0];
+                        2: okim_nmk_bank2 <= fifo_q[7:0];
+                        3: okim_nmk_bank3 <= fifo_q[7:0];
+                      endcase
+                      okim_nmk_invalidate <= 1;
+                      state <= S_IDLE;
+                    end
+                    default: state <= S_IDLE;
+                  endcase
                 end
 `endif
 `ifdef M4_HAS_ARCADE
