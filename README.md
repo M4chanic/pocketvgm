@@ -317,3 +317,5 @@ Project-specific RTL implements VRC6, FDS audio, HuC6280 PSG, RF5C164,
 Project code is released under [GPL-3.0](LICENSE). Third-party modules retain
 their own licenses; see their directories and
 [`rtl/vendor/VENDOR.md`](rtl/vendor/VENDOR.md).
+
+[![Latest stable release downloads](https://img.shields.io/github/downloads/M4chanic/pocketvgm/latest/total?label=Latest%20stable%20downloads)](https://github.com/M4chanic/pocketvgm/releases/latest)
