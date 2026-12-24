@@ -462,7 +462,7 @@ fn core_kind() -> support::CoreKind {
 }
 
 fn require_console(format: &str) -> Option<Ctl> {
-    if core_kind() == support::CoreKind::Arcade {
+    if core_kind() != support::CoreKind::Console {
         Some(error_wait2("wrong core", "Open in Console core of PocketVGM", format))
     } else {
         None
@@ -2013,8 +2013,8 @@ fn midi_play(data: &[u8], pl: &PlayCtx) -> Ctl {
 /// SNES SPC: nanoSPC SPC700+S-DSP, полный файл загружается в ARAM до старта.
 fn spc_play(data: &[u8], pl: &PlayCtx) -> Ctl {
     const SPC_IMAGE_LEN: usize = 256 + 65536 + 128;
-    if core_kind() != support::CoreKind::Arcade {
-        return error_wait2("wrong core", "Open in Arcade core of PocketVGM", "SNES SPC");
+    if core_kind() != support::CoreKind::Snes {
+        return error_wait2("wrong core", "Open in SNES core of PocketVGM", "SNES SPC");
     }
     if data.len() < SPC_IMAGE_LEN {
         return error_wait("SPC", "file too short");

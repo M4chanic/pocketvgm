@@ -88,6 +88,14 @@ lint:
 	@if [ -s $(LINT_DIR)/m4home.txt ]; then \
 		echo "линт: в домашнем варианте (без SID) остались негейченые ссылки:"; \
 		cat $(LINT_DIR)/m4home.txt; exit 1; fi
+	@# SNES содержит SPC без домашних и аркадных блоков. Отдельный вариант
+	@# проверяет, что общий код не ссылается на отсутствующие там сигналы.
+	@verilator --lint-only -Wno-fatal --top-module chipbox -DM4_SNES \
+		-GCLK_HZ=57120000 -I$(VB_HDL) -I../../rtl/vendor/spc -I../../rtl/vendor/spc/spc700 ../../rtl/chipbox/*.sv $(UPD) $(WS) $(SPC) $(CHIPBOX) 2>&1 \
+		| grep "Can.t find definition of variable" > $(LINT_DIR)/m4snes.txt || true
+	@if [ -s $(LINT_DIR)/m4snes.txt ]; then \
+		echo "линт: в SNES-варианте остались негейченые ссылки:"; \
+		cat $(LINT_DIR)/m4snes.txt; exit 1; fi
 	@if [ -s $(LINT_DIR)/m4lint.txt ]; then \
 		echo "линт: предупреждения в собственных файлах:"; cat $(LINT_DIR)/m4lint.txt; exit 1; \
 	else echo "линт: собственные файлы чисты"; fi

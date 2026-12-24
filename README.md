@@ -9,13 +9,14 @@ recreations of classic sound chips in the Pocket's Cyclone V FPGA. A RISC-V
 soft core provides file handling, decompression, playlists and the UI, while
 dedicated logic handles chip synthesis, sequencing, mixing and audio output.
 
-The package installs two cores:
+The package installs three cores:
 
 - **PocketVGM Console** — consoles, handhelds and home computers.
 - **PocketVGM Arcade** — arcade boards and the Sharp X68000.
+- **PocketVGM SNES** — Super Nintendo SPC music.
 
-Each bitstream is tailored to its own set of sound hardware. Both cores share
-the same music directory.
+Each bitstream is tailored to its own set of sound hardware. All three cores
+share the same music directory.
 
 [Releases](https://github.com/M4chanic/pocketvgm/releases) ·
 [Sound hardware](docs/chips.md) ·
@@ -69,7 +70,7 @@ Across these formats, the audible signal is synthesized by FPGA logic.
 3. Put music under `Assets/pocketvgm/common/`.
 4. Run the included `pocketvgm` updater once after adding music so it can
    rebuild the library index.
-5. Open **PocketVGM Console** or **PocketVGM Arcade** on the Pocket.
+5. Open **PocketVGM Console**, **PocketVGM Arcade** or **PocketVGM SNES**.
 
 ## Formats and Load menus
 
@@ -77,7 +78,8 @@ Across these formats, the audible signal is synthesized by FPGA logic.
 |---|---|---|
 | Console → VGM & playlists | `.m3u` `.vgm` `.vgz` `.gym` | Register-log music and playlists |
 | Console → NSF & GBS | `.vgm` `.vgz` `.nsf` `.gbs` | NES/Famicom and Game Boy music, plus register logs |
-| Arcade → Load Arcade | `.vgm` `.vgz` `.m3u` `.spc` | Arcade/X68000 register logs and SNES music programs |
+| Arcade → Load Arcade | `.vgm` `.vgz` `.m3u` | Arcade/X68000 register logs |
+| SNES → Load SNES | `.spc` | Super Nintendo music programs |
 
 VGM/VGZ are container formats, not a promise that every logged chip is
 supported. PocketVGM checks the required chips before playback and asks for
@@ -137,12 +139,17 @@ not fit the normal staging buffer use a separate streaming decompressor.
 | Sega Super Scaler / OutRun-family arcade | `.vgm` `.vgz` | YM2151 + SegaPCM with VGM bank mapping; MSM6258 where required |
 | Capcom, Toaplan, NMK, Jaleco and other boards using OKIM6295 | `.vgm` `.vgz` | OKIM6295, including NMK112 sample-bank switching |
 | Konami boards using K053260 | `.vgm` `.vgz` | K053260, two channels in the current build |
-| Super Nintendo (SPC) | `.spc` | SPC700 + S-DSP, using the nanoSPC/FpgaSnes RTL |
+
+### PocketVGM SNES
+
+| Machine | Formats | Sound hardware |
+|---|---|---|
+| Super Nintendo | `.spc` | SPC700 + S-DSP, using the nanoSPC/FpgaSnes RTL |
 
 Support is chip-based, not a whitelist of games. A recording works when its
 required chip combination is present in the running core. Some common hardware
-(such as YM2612, SN76489 and OPL3) is shared by both bitstreams; the larger
-home-specific and arcade-specific blocks are not.
+(such as YM2612, SN76489 and OPL3) is shared across bitstreams; the larger
+home-specific, arcade-specific and SNES-specific blocks are separated.
 
 ## Accuracy and current limits
 
@@ -161,7 +168,7 @@ calibration. Current implementation details and coverage limits:
 - **uPD7759:** slave mode only; standalone master-ROM files are rejected.
 - **Multiple chip instances:** a second instance of the same VGM chip is not
   currently supported.
-- **SPC:** the initial implementation accepts uncompressed `.spc` files; `.rsn`
+- **SPC:** the separate SNES core accepts uncompressed `.spc` files; `.rsn`
   archives and SPC save-state resume are not supported.
 - **CD audio:** Redbook/CDDA tracks are not VGM chip writes and are not played.
   For example, Sonic CD Past music is included in VGM packs, while most
@@ -192,8 +199,8 @@ The detailed chip inventory and measured FPGA utilization are in
 
 For VGM/VGZ/GYM/M3U, Pocket Sleep saves the current path and playback position.
 Wake reopens the file and replays its register log up to that position; this is
-a fast reseek, not a snapshot of every internal chip register. NSF, GBS and SPC
-currently reject save-state requests instead of silently restarting the tune.
+a fast reseek, not a snapshot of every internal chip register. NSF/GBS save
+states and SPC Sleep are not included in this release.
 
 Core Settings also provides stereo/narrow/mono output, Mega Drive output
 filter and FM DAC options, NES filtering and the optional PC Engine AV

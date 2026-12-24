@@ -1,0 +1,36 @@
+{
+  "core": {
+    "magic": "APF_VER_1",
+    "metadata": {
+      "platform_ids": [
+        "pocketvgm"
+      ],
+      "shortname": "PocketVGMSNES",
+      "description": "SNES SPC700 and S-DSP chiptune player",
+      "author": "M4chanic",
+      "url": "https://github.com/M4chanic/pocketvgm",
+      "version": "0.3.1",
+      "date_release": "2026-12-24"
+    },
+    "framework": {
+      "target_product": "Analogue Pocket",
+      "version_required": "1.1",
+      "sleep_supported": false,
+      "dock": {
+        "supported": true,
+        "analog_output": false
+      },
+      "hardware": {
+        "link_port": false,
+        "cartridge_adapter": -1
+      }
+    },
+    "cores": [
+      {
+        "name": "snes",
+        "id": 0,
+        "filename": "snes.rev"
+      }
+    ]
+  }
+}

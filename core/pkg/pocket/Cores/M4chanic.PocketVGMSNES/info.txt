@@ -1,0 +1,12 @@
+PocketVGM SNES
+
+Super Nintendo music player built around the SPC700 CPU and S-DSP,
+using nanoSPC/FpgaSnes FPGA RTL. It plays uncompressed .spc snapshots.
+
+This is a separate bitstream because the S-DSP does not fit alongside the
+full Arcade chip set. Console and Arcade are unchanged companions.
+
+Music lives in Assets/pocketvgm/common, shared with the other cores.
+Use Load SNES and choose a .spc file. RSN archives are not supported.
+
+Source and releases: https://github.com/M4chanic/pocketvgm

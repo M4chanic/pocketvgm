@@ -4,6 +4,7 @@ use vgm_core::Clocks;
 pub enum CoreKind {
     Console,
     Arcade,
+    Snes,
     Sim,
     Unknown,
 }
@@ -17,6 +18,7 @@ impl CoreKind {
             1 => Self::Console,
             2 => Self::Arcade,
             3 => Self::Sim,
+            4 => Self::Snes,
             _ => Self::Unknown,
         }
     }
@@ -99,7 +101,7 @@ pub fn check(core: CoreKind, c: &Clocks) -> Result<(), Problem> {
     }
     match core {
         CoreKind::Console => arcade.map_or(Ok(()), |name| Err(Problem::NeedArcade(name))),
-        CoreKind::Arcade => home.map_or(Ok(()), |name| Err(Problem::NeedConsole(name))),
+        CoreKind::Arcade | CoreKind::Snes => home.map_or(Ok(()), |name| Err(Problem::NeedConsole(name))),
         CoreKind::Sim | CoreKind::Unknown => Ok(()),
     }
 }
@@ -113,8 +115,9 @@ mod tests {
         assert_eq!(CoreKind::from_register(0x4D34_5601), CoreKind::Console);
         assert_eq!(CoreKind::from_register(0x4D34_5602), CoreKind::Arcade);
         assert_eq!(CoreKind::from_register(0x4D34_5603), CoreKind::Sim);
+        assert_eq!(CoreKind::from_register(0x4D34_5604), CoreKind::Snes);
         assert_eq!(CoreKind::from_register(0), CoreKind::Unknown);
-        assert_eq!(CoreKind::from_register(0x4D34_5604), CoreKind::Unknown);
+        assert_eq!(CoreKind::from_register(0x4D34_5605), CoreKind::Unknown);
     }
 
     #[test]

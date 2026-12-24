@@ -98,8 +98,8 @@ jobs:
         # экономия Actions-минут: обычный пуш — один сид; полная
         # матрица — ручной запуск workflow_dispatch с seeds=true
         seed: ${{ (github.event_name == 'workflow_dispatch' && inputs.seeds) && fromJSON('[1, 7, 23]') || fromJSON('[23]') }}
-        # два ядра, по битстриму в каждом: механизм вариантов APF не работает
-        variant: [home, arcade]
+        # Три самостоятельных ядра: механизм вариантов APF не работает
+        variant: [home, arcade, snes]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -123,6 +123,9 @@ jobs:
             echo 'set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION OFF' \
               >> core/projects/openFPGA-RISC-V_pocket.qsf
             echo 'set_global_assignment -name ROUTER_LCELL_INSERTION_AND_LOGIC_DUPLICATION OFF' \
+              >> core/projects/openFPGA-RISC-V_pocket.qsf
+          elif [ "${{ matrix.variant }}" = "snes" ]; then
+            echo 'set_global_assignment -name VERILOG_MACRO "M4_SNES=1"' \
               >> core/projects/openFPGA-RISC-V_pocket.qsf
           fi
           grep -E 'SEED|VERILOG_MACRO|OPTIMIZATION_TECHNIQUE|DUPLICATION' core/projects/openFPGA-RISC-V_pocket.qsf
@@ -179,6 +182,8 @@ jobs:
         run: |
           if [ "${{ matrix.variant }}" = "arcade" ]; then
             REV=pocketvgm_a.rev
+          elif [ "${{ matrix.variant }}" = "snes" ]; then
+            REV=pocketvgm_s.rev
           else
             REV=pocketvgm.rev
           fi
@@ -212,7 +217,7 @@ jobs:
 
       - name: Выбор битстрима с лучшим slack (по каждому варианту)
         run: |
-          for v in home arcade; do
+          for v in home arcade snes; do
             best=""
             best_slack=-1000
             # вариант может быть не собран (матрица сужена) — пропускаем
@@ -288,6 +293,7 @@ jobs:
           # аркады — отдельное ядро, и свой битстрим ему нужен у себя:
           # без него Pocket отвечает Load error in "core"
           cp pocketvgm_a.rev dist/Cores/M4chanic.PocketVGMArcade/arcade.rev
+          cp pocketvgm_s.rev dist/Cores/M4chanic.PocketVGMSNES/snes.rev
           cp boot.bin dist/Assets/pocketvgm/common/
           install -m 755 scripts/pocketvgm_update.py dist/pocketvgm
 

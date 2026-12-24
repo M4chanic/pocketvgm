@@ -82,7 +82,8 @@
 // пользователем через variants.json). Кристалл не вмещает все чипы разом:
 //   M4_SIM     — домашние и аркадные чипы; SPC-бенч добавляет M4_HAS_SPC
 //   M4_ARCADE  — аркадный вариант: YM2151, SegaPCM, MSM6258, OKIM6295,
-//                K053260, SPC (+ общие YM2612/SN76489/OPL3). Сюда же X68000.
+//                K053260 (+ общие YM2612/SN76489/OPL3). Сюда же X68000.
+//   M4_SNES    — отдельный SNES-вариант: SPC700 + S-DSP, без HOME/ARCADE.
 //   (по умолчанию) — домашний: MD, NES, AY, SID, Game Boy, OPL3, SCC
 // Дальше в коде гейтим по производным M4_HAS_HOME / M4_HAS_ARCADE.
 `ifdef M4_SIM
@@ -93,6 +94,7 @@
   `define M4_HAS_SID
 `elsif M4_ARCADE
   `define M4_HAS_ARCADE
+`elsif M4_SNES
   `define M4_HAS_SPC
 `else
   `define M4_HAS_HOME
@@ -194,6 +196,8 @@ module chipbox #(
   localparam [31:0] CORE_VARIANT_ID = 32'h4D34_5603;
 `elsif M4_ARCADE
   localparam [31:0] CORE_VARIANT_ID = 32'h4D34_5602;
+`elsif M4_SNES
+  localparam [31:0] CORE_VARIANT_ID = 32'h4D34_5604;
 `else
   localparam [31:0] CORE_VARIANT_ID = 32'h4D34_5601;
 `endif

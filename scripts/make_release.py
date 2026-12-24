@@ -103,6 +103,8 @@ def main():
     shutil.copy(art / "pocketvgm.rev", cores / "M4chanic.PocketVGM" / "pocketvgm.rev")
     shutil.copy(art / "pocketvgm_a.rev",
                 cores / "M4chanic.PocketVGMArcade" / "arcade.rev")
+    shutil.copy(art / "pocketvgm_s.rev",
+                cores / "M4chanic.PocketVGMSNES" / "snes.rev")
     common = dist / "Assets" / "pocketvgm" / "common"
     common.mkdir(parents=True, exist_ok=True)
     shutil.copy(art / "boot.bin", common / "boot.bin")

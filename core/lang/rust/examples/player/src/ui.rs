@@ -382,6 +382,7 @@ pub fn title(version: &str, core: crate::support::CoreKind) {
     let core_name = match core {
         CoreKind::Console => "CONSOLE CORE",
         CoreKind::Arcade => "ARCADE CORE",
+        CoreKind::Snes => "SNES CORE",
         CoreKind::Sim => "SIMULATION",
         CoreKind::Unknown => "CONSOLE / ARCADE",
     };
@@ -395,6 +396,11 @@ pub fn title(version: &str, core: crate::support::CoreKind) {
             text(12, 106, "YM2151 / SegaPCM / MSM6258", DIM, 1);
             text(12, 120, "OKIM6295 / K053260", DIM, 1);
         }
+        CoreKind::Snes => {
+            text(12, 88, "Super Nintendo", FG, 1);
+            text(12, 106, "SPC700 / S-DSP", DIM, 1);
+            text(12, 120, "nanoSPC / FpgaSnes", DIM, 1);
+        }
         _ => {
             text(12, 86, "Sega: MD / 32X / CD / SMS / GG", FG, 1);
             text(12, 100, "Nintendo: NES / Game Boy", FG, 1);
@@ -406,6 +412,8 @@ pub fn title(version: &str, core: crate::support::CoreKind) {
     text(12, 158, "Pocket menu:", DIM, 1);
     let load = if core == CoreKind::Arcade {
         "Load Arcade"
+    } else if core == CoreKind::Snes {
+        "Load SNES"
     } else {
         "Load VGM or Load NSF"
     };

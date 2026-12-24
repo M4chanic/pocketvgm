@@ -5,7 +5,7 @@ controls playback, while dedicated FPGA cores implement the sound chips, VGM
 command sequencer, NSF/GBS CPUs, mixer and output stages.
 
 The Analogue Pocket Cyclone V cannot hold every supported block at once, so
-the package contains two bitstreams. This document describes what is actually
+the package contains three bitstreams. This document describes what is actually
 in each one and which parts remain approximate.
 
 ## Console core
@@ -38,6 +38,11 @@ in each one and which parts remain approximate.
 | MSM6258 | X68000 and Sega arcade recordings | Project-specific ADPCM RTL and PSRAM stream reader |
 | OKIM6295 | Capcom, Toaplan and other arcade boards | Jotego JT6295, PSRAM sample ROM, NMK112 bank switching |
 | K053260 | Konami arcade boards | Jotego jt053260, currently built with two channels |
+
+## SNES core
+
+| Hardware | Typical machines | Implementation |
+|---|---|---|
 | SPC700 + S-DSP | Super Nintendo SPC files | nanoSPC/FpgaSnes RTL; project `spcbox` supplies ARAM, clocking and mixer integration |
 
 YM2612, SN76489 and OPL3 are shared with the Arcade bitstream. The larger
@@ -62,9 +67,9 @@ mistaken for complete hardware support:
 - A second instance of the same VGM chip is rejected by the compatibility
   policy.
 - Redbook/CDDA audio is outside the VGM register-log path and is not played.
-- SPC playback is currently a local prototype based on nanoSPC/FpgaSnes;
-  the SPC700/S-DSP path passes real-file Verilator testing, but Pocket playback
-  and the final Quartus resource/timing budget still need verification.
+- SPC playback is an experimental separate SNES bitstream based on
+  nanoSPC/FpgaSnes. The SPC700/S-DSP path passes real-file Verilator testing;
+  Pocket playback and its final Quartus resource/timing budget need verification.
 - Analog filters and mixer levels are calibrated digital models, not analog
   circuit simulations.
 
@@ -73,7 +78,7 @@ YMF271, YMZ280B, MultiPCM, K054539, C140, Pokey, QSound, SCSP, VSU, SAA1099,
 ES5503, ES5506, X1-010, C352 and GA20 content. Files that require both home-
 and arcade-only blocks are reported as split-core recordings.
 
-## Why two cores are necessary
+## Why multiple cores are necessary
 
 The target device is a Cyclone V **5CEBA4F23C8**. FPGA area is spent not only
 on sound chips but also on the RISC-V SoC, SDRAM/PSRAM controllers, APF bridge,
@@ -81,7 +86,7 @@ video output and file-loading machinery. The large home and arcade sets do not
 fit together with usable placement and timing.
 
 APF variants were not used: the mechanism was not available as a working
-selection path in the target framework. The package therefore installs two
+selection path in the target framework. The package therefore installs three
 independently selectable cores with a shared platform and music directory.
 
 ## Measured resources

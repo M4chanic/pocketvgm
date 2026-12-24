@@ -20,7 +20,7 @@ from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PKG = os.path.join(ROOT, "core", "pkg", "pocket")
-CORE_DIRS = ("M4chanic.PocketVGM", "M4chanic.PocketVGMArcade")
+CORE_DIRS = ("M4chanic.PocketVGM", "M4chanic.PocketVGMArcade", "M4chanic.PocketVGMSNES")
 FONT_RS = os.path.join(ROOT, "core", "lang", "rust", "examples", "player", "src", "font.rs")
 PLATFORM_SOURCE = os.path.join(ROOT, "artwork", "pocketvgm_platform.png")
 ICON_SOURCE = os.path.join(ROOT, "artwork", "pocketvgm_icon.png")

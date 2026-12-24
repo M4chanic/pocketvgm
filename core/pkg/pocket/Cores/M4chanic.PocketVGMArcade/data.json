@@ -23,8 +23,7 @@
         "extensions": [
           "vgm",
           "vgz",
-          "m3u",
-          "spc"
+          "m3u"
         ],
         "size_maximum": "0x2000000",
         "address": "0x00000000"
@@ -38,8 +37,7 @@
         "extensions": [
           "vgm",
           "vgz",
-          "m3u",
-          "spc"
+          "m3u"
         ],
         "size_maximum": "0x2000000",
         "address": "0x00000000"
