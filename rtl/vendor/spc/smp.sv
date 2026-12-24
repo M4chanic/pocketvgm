@@ -50,7 +50,7 @@ reg [6:0] TM_CNT = 7'b0;
 reg [7:0] T0_CNT, T1_CNT, T2_CNT;
 wire RESET01, RESET23;
 reg [3:0] PAWR_Nr;
-localparam [7:0] IPLROM[0:63] = '{
+localparam logic [7:0] IPLROM[0:63] = '{
     8'hcd, 8'hef, 8'hbd, 8'he8, 8'h00, 8'hc6, 8'h1d, 8'hd0,
     8'hfc, 8'h8f, 8'haa, 8'hf4, 8'h8f, 8'hbb, 8'hf5, 8'h78,
     8'hcc, 8'hf4, 8'hd0, 8'hfb, 8'h2f, 8'h19, 8'heb, 8'hf4,
