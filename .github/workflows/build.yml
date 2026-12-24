@@ -118,8 +118,14 @@ jobs:
           if [ "${{ matrix.variant }}" = "arcade" ]; then
             echo 'set_global_assignment -name VERILOG_MACRO "M4_ARCADE=1"' \
               >> core/projects/openFPGA-RISC-V_pocket.qsf
+            sed -i 's/OPTIMIZATION_TECHNIQUE SPEED/OPTIMIZATION_TECHNIQUE AREA/g' \
+              core/projects/openFPGA-RISC-V_pocket.qsf
+            echo 'set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION OFF' \
+              >> core/projects/openFPGA-RISC-V_pocket.qsf
+            echo 'set_global_assignment -name ROUTER_LCELL_INSERTION_AND_LOGIC_DUPLICATION OFF' \
+              >> core/projects/openFPGA-RISC-V_pocket.qsf
           fi
-          grep -E 'SEED|VERILOG_MACRO' core/projects/openFPGA-RISC-V_pocket.qsf
+          grep -E 'SEED|VERILOG_MACRO|OPTIMIZATION_TECHNIQUE|DUPLICATION' core/projects/openFPGA-RISC-V_pocket.qsf
 
       - name: Компиляция Quartus
         run: |
