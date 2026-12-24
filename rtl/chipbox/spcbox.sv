@@ -84,16 +84,33 @@ module spcbox #(
   wire [15:0] dsp_audio_l, dsp_audio_r;
 
   // 256-byte SPC header + 64 KiB ARAM + 128 bytes of DSP register image.
-  // Loading and playback use different clock domains, but never run together.
-  (* ramstyle = "M10K, no_rw_check" *) reg [7:0] spc_mem[0:65919];
-  reg [7:0] spc_mem_out = 0;
-  wire [16:0] mem_addr = parser_rd ? parser_a : {1'b0, ram_a} + 17'h100;
+  // Separate power-of-two arrays allow Quartus to infer M10K blocks.
+  (* ramstyle = "M10K, no_rw_check" *) reg [7:0] spc_header[0:255];
+  (* ramstyle = "M10K, no_rw_check" *) reg [7:0] spc_aram[0:65535];
+  (* ramstyle = "M10K, no_rw_check" *) reg [7:0] spc_dsp[0:127];
+  reg [7:0] aram_out = 0, parser_data = 0;
+  wire [15:0] load_aram_addr = load_addr[15:0] - 16'h100;
+  wire parser_dsp = parser_a >= 17'h10100;
+
   always @(posedge clk) begin
-    if (load_wr) spc_mem[load_addr] <= load_data;
+    if (load_wr && load_addr < 17'h100) spc_header[load_addr[7:0]] <= load_data;
+  end
+  always @(posedge clk) begin
+    if (load_wr && load_addr >= 17'h100 && load_addr < 17'h10100)
+      spc_aram[load_aram_addr] <= load_data;
+  end
+  always @(posedge clk) begin
+    if (load_wr && load_addr >= 17'h10100 && load_addr < 17'h10180)
+      spc_dsp[load_addr[6:0]] <= load_data;
+  end
+
+  always @(posedge spc_clk) begin
+    if (ram_wr && !parser_rd) spc_aram[ram_a] <= ram_di;
+    else if (!parser_rd) aram_out <= spc_aram[ram_a];
   end
   always @(posedge spc_clk) begin
-    if (ram_wr) spc_mem[mem_addr] <= ram_di;
-    else spc_mem_out <= spc_mem[mem_addr];
+    if (parser_rd)
+      parser_data <= parser_dsp ? spc_dsp[parser_a[6:0]] : spc_header[parser_a[7:0]];
   end
 
   SMP smp (
@@ -111,7 +128,7 @@ module spcbox #(
     .CLK(spc_clk), .RST_N(~reset & ~spc_reset), .ENABLE(playing),
     .PHASE(phase), .LAST_PHASE(last_phase),
     .SMP_EN(smp_en), .SMP_A(smp_a), .SMP_DO(smp_do), .SMP_DI(smp_di),
-    .SMP_WE_N(smp_we_n), .RAM_A(ram_a), .RAM_DI(spc_mem_out),
+    .SMP_WE_N(smp_we_n), .RAM_A(ram_a), .RAM_DI(aram_out),
     .RAM_DO(ram_di), .RAM_WR(ram_wr), .LRCK(), .BCK(), .SDAT(),
     .SND_RDY(snd_rdy), .AUDIO_L(dsp_audio_l), .AUDIO_R(dsp_audio_r),
     .DBG_REG(dsp_dbg_reg), .DBG_DAT_IN(dsp_dbg_din),
@@ -120,7 +137,7 @@ module spcbox #(
 
   spc_parser parser (
     .clk(spc_clk), .resetn(~reset), .start(parser_start), .done(parser_done),
-    .parser_rd(parser_rd), .parser_a(parser_a), .aram_dout(spc_mem_out),
+    .parser_rd(parser_rd), .parser_a(parser_a), .aram_dout(parser_data),
     .cpu_dbg_wr(cpu_dbg_wr), .smp_dbg_wr(smp_dbg_wr),
     .smpcpu_dbg_reg(smpcpu_dbg_reg), .smpcpu_dbg_din(smpcpu_dbg_din),
     .dsp_dbg_wr(dsp_dbg_wr), .dsp_dbg_reg(dsp_dbg_reg), .dsp_dbg_din(dsp_dbg_din)
