@@ -68,8 +68,9 @@ mistaken for complete hardware support:
   policy.
 - Redbook/CDDA audio is outside the VGM register-log path and is not played.
 - SPC playback is an experimental separate SNES bitstream based on
-  nanoSPC/FpgaSnes. The SPC700/S-DSP path passes real-file Verilator testing;
-  Pocket playback and its final Quartus resource/timing budget need verification.
+  nanoSPC/FpgaSnes. The SPC700/S-DSP path passes real-file Verilator testing
+  and the bitstream fits at 99% ALM utilization. Reported setup slack is still
+  negative, and Pocket playback needs verification.
 - Analog filters and mixer levels are calibrated digital models, not analog
   circuit simulations.
 
@@ -91,20 +92,20 @@ independently selectable cores with a shared platform and music directory.
 
 ## Measured resources
 
-Latest detailed fitter inventory: **0.2.56, Quartus 21.1, seed 23**. These
-are the stable 0.3.0 baseline figures; the experimental SPC block requires a
-new Quartus measurement. ALMs are the post-fit count, not the higher
-pre-packing estimate.
+Latest detailed fitter inventory: **0.3.1, Quartus 21.1, seed 23**. SNES is
+a separate bitstream. ALMs are the post-fit count, not the higher pre-packing
+estimate.
 
 | Core | ALMs | M10K | DSP | Worst setup slack |
 |---|---:|---:|---:|---:|
-| Console | **16,961 / 18,480 (92%)** | **234 / 308 (76%)** | **64 / 66 (97%)** | **−0.423 ns** |
-| Arcade | **13,611 / 18,480 (74%)** | **175 / 308 (57%)** | **43 / 66 (65%)** | **−0.085 ns** |
+| Console | **16,927 / 18,480 (92%)** | **235 / 308 (76%)** | **64 / 66 (97%)** | **−0.702 ns** |
+| Arcade | **13,108 / 18,480 (71%)** | **182 / 308 (59%)** | **43 / 66 (65%)** | **−0.636 ns** |
+| SNES | **18,327 / 18,480 (99%)** | **225 / 308 (73%)** | **37 / 66 (56%)** | **−0.554 ns** |
 
-The Console has approximately 1,519 ALMs and 74 M10K blocks unallocated by the
+The Console has approximately 1,553 ALMs and 73 M10K blocks unallocated by the
 fitter. DSP is its tightest resource by percentage. Negative reported slack is
-a remaining engineering limitation, even though the release passes functional
-simulation and has been exercised on Pocket hardware.
+a remaining engineering limitation. Console/Arcade have prior Pocket coverage;
+the new SNES bitstream passes simulation but still needs Pocket testing.
 
 ### Major Console consumers
 
