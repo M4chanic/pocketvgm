@@ -127,6 +127,7 @@ jobs:
             quartus_sh --flow compile core/projects/openFPGA-RISC-V_pocket.qpf
 
       - name: Отчёт по таймингам
+        if: always()
         run: |
           grep -A4 'Slack' core/projects/output_files/*.sta.summary || true
 
@@ -136,6 +137,7 @@ jobs:
       # на кристалл вручную. Узкое место у нас не логика, а блочная
       # память, и видеть её долю нужно с одного взгляда.
       - name: Занятость кристалла
+        if: always()
         run: |
           awk '/Fitter Summary/,/^\+---/' \
             core/projects/output_files/*.fit.rpt | head -40 || true
@@ -143,6 +145,7 @@ jobs:
             core/projects/output_files/*.fit.rpt | head -20 || true
 
       - name: Топ потребителей площади (ALM по entity)
+        if: always()
         run: |
           awk '/Fitter Resource Utilization by Entity/,/^$/' \
             core/projects/output_files/*.fit.rpt | head -200 || true
@@ -183,7 +186,8 @@ jobs:
             pocketvgm*.rev
             slack.txt
 
-      - uses: actions/upload-artifact@v4
+      - if: always()
+        uses: actions/upload-artifact@v4
         with:
           name: reports-${{ matrix.variant }}-seed${{ matrix.seed }}
           path: |
