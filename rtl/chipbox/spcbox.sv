@@ -98,17 +98,14 @@ module spcbox #(
   always @(posedge clk) begin
     if (load_wr && load_addr >= 17'h100 && load_addr < 17'h10100)
       spc_aram[load_aram_addr] <= load_data;
+    else if (ram_wr) spc_aram[ram_a] <= ram_di;
+    else aram_out <= spc_aram[ram_a];
   end
   always @(posedge clk) begin
     if (load_wr && load_addr >= 17'h10100 && load_addr < 17'h10180)
       spc_dsp[load_addr[6:0]] <= load_data;
   end
-
-  always @(posedge spc_clk) begin
-    if (ram_wr && !parser_rd) spc_aram[ram_a] <= ram_di;
-    else if (!parser_rd) aram_out <= spc_aram[ram_a];
-  end
-  always @(posedge spc_clk) begin
+  always @(posedge clk) begin
     if (parser_rd)
       parser_data <= parser_dsp ? spc_dsp[parser_a[6:0]] : spc_header[parser_a[7:0]];
   end
