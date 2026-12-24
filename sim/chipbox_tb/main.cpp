@@ -162,6 +162,8 @@ static bool out_stage = true;
 static uint32_t nes_flt_opt = 3;
 // Модель FM DAC Mega Drive (регистр 0x3E): 0 YM3438, 1 YM2612.
 static uint32_t md_dac_opt = 0;
+// Выходной фильтр Mega Drive: 0 Model 1 (по умолчанию), 1 Model 2, 2, 3 = Off.
+static uint32_t md_filter_opt = 0;
 // Режим вывода, как пункт «Output» в меню ядра (регистр 0x30):
 // 0 стерео, 1 моно (--mono), 2 суженная сцена (--narrow).
 static uint32_t mono_opt = 0;
@@ -209,6 +211,20 @@ static void mute_all(Tb& tb) {
     tb.wb(0x28, true, 0);   // HuC6280
     tb.wb(0x39, true, 0);   // uPD7759
     tb.wb(0x3B, true, 0);   // WonderSwan
+    tb.wb(0x44, true, 0);   // SNES SPC
+}
+
+static int spc_csr_selftest() {
+    Tb tb;
+    mute_all(tb);
+    const uint32_t base = 100;
+    tb.wb(0x42, true, base);
+    for (uint32_t i = 0; i < 64; i++) tb.wb(0x43, true, i);
+    uint32_t got = tb.wb(0x42, false);
+    bool ok = got == base + 64;
+    fprintf(stderr, "SPC CSR auto-increment: base=%u got=%u want=%u — %s\n",
+            base, got, base + 64, ok ? "OK" : "FAIL");
+    return ok ? 0 : 1;
 }
 
 // Сторож выходного каскада: строб микса ОБЯЗАН совпадать с частотой i2s.
@@ -1863,6 +1879,7 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--no-out-stage")) { out_stage = false; }
         else if (!strcmp(argv[i], "--nes-filter") && i + 1 < argc) { nes_flt_opt = atoi(argv[++i]); }
         else if (!strcmp(argv[i], "--ym2612")) { md_dac_opt = 1; }
+        else if (!strcmp(argv[i], "--md-filter") && i + 1 < argc) { md_filter_opt = atoi(argv[++i]); }
         else if (!strcmp(argv[i], "--mono")) { mono_opt = 1; }
         else if (!strcmp(argv[i], "--narrow")) { mono_opt = 2; }
         else if (!strcmp(argv[i], "--apu-gain") && i + 1 < argc) { apu_gain_opt = atoi(argv[++i]); }
@@ -1892,6 +1909,7 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--k060-selftest")) { return k060_selftest(out, 1.0); }
         else if (!strcmp(argv[i], "--upd-selftest")) { return upd_selftest(out); }
         else if (!strcmp(argv[i], "--ws-selftest")) { return ws_selftest(out); }
+        else if (!strcmp(argv[i], "--spc-csr-selftest")) { return spc_csr_selftest(); }
         else if (!strcmp(argv[i], "--gbhz") && i + 1 < argc) { gb_hz_opt = atof(argv[++i]); }
         else if (!strcmp(argv[i], "--gbsong") && i + 1 < argc) { gbs_song_opt = atoi(argv[++i]); }
         else if (!strcmp(argv[i], "--gbsfile") && i + 1 < argc) { return gbs_file(argv[++i], out, max_seconds > 0 ? max_seconds : 4.0, gb_hz_opt, gbs_song_opt); }
@@ -1904,7 +1922,7 @@ int main(int argc, char** argv) {
     if (selftest) return nsf_selftest(out, max_seconds > 0 ? max_seconds : 2.0);
     if (!in) {
         fprintf(stderr, "usage: chipbox_tb <file.vgm|.vgz> [-o out.wav] [-t sec] "
-                "[--no-out-stage] | --nsf-selftest | --out-rate-selftest\n"
+                "[--no-out-stage] [--md-filter 0..3] | --nsf-selftest | --out-rate-selftest\n"
                 "  WAV пишется на частоте выхода i2s (48 кГц), как на железе;\n"
                 "  --no-out-stage оставляет строб микса как есть. Ключ должен\n"
                 "  идти ДО ключей, которые сразу запускают режим.\n");
@@ -2435,7 +2453,7 @@ int main(int argc, char** argv) {
                    | gain_of(gb_clk_hdr ? 46u : 0u, 0x13) << 8);   // уровень см. в фирмвари
     // Выходной ФНЧ Mega Drive: только для файлов с YM2612 — у OPN-рипов
     // тот же jt12, но фильтра приставки в тракте нет. 0 = Model 1
-    tb.wb(0x2C, true, fm_clk ? 0u : 3u);
+    tb.wb(0x2C, true, fm_clk ? md_filter_opt : 3u);
     tb.wb(0x3E, true, fm_clk ? md_dac_opt : 0u);
     tb.wb(0x2D, true, nes_clk ? nes_flt_opt : 3u);
     tb.wb(0x30, true, mono_opt);

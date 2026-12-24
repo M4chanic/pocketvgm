@@ -219,7 +219,7 @@ def migrate_old_core():
 MUSIC_DIR = os.path.join(ROOT, "Assets", "pocketvgm", "common")
 # .sid и .mid убраны вместе со слотом Computer: плейлист из них ядро
 # всё равно не откроет.
-PLAYABLE = (".vgm", ".vgz", ".gym", ".nsf", ".gbs")
+PLAYABLE = (".vgm", ".vgz", ".gym", ".nsf", ".gbs", ".spc")
 
 
 def _natural(name):

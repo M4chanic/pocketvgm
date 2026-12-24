@@ -23,6 +23,7 @@ mod apf_protocol;
 mod files;
 mod font;
 mod support;
+mod sleep;
 mod ui;
 
 /// Результат воспроизведения: что делать дальше в плейлисте
@@ -36,6 +37,8 @@ enum Ctl {
     Restart,
     /// Прыжок на конкретный трек плейлиста (браузер)
     Jump(usize),
+    /// Восстановление сохранённой позиции после Pocket Sleep/Memories.
+    Resume,
     /// Экран перерисовать, воспроизведение продолжается (выход из браузера)
     Redraw,
 }
@@ -147,7 +150,32 @@ fn ctrl_reset() {
     use core::sync::atomic::Ordering::Relaxed;
     CTRL_MODE.store(0, Relaxed);
     CTRL_FLAGS.store(0, Relaxed);
+    PLAY_BASE_TICKS.store(0, Relaxed);
     chipbox_write(2, 1);
+}
+
+static PLAY_BASE_TICKS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static RESUME_TARGET: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static RESUME_LEFT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static RESUME_VALID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+fn position_ticks() -> u32 {
+    PLAY_BASE_TICKS.load(core::sync::atomic::Ordering::Relaxed)
+        .wrapping_add(chipbox_read(0x18))
+}
+
+fn prepare_resume() {
+    use core::sync::atomic::Ordering::Relaxed;
+    let target = if RESUME_VALID.swap(false, Relaxed) {
+        RESUME_TARGET.load(Relaxed)
+    } else {
+        0
+    };
+    RESUME_LEFT.store(target, Relaxed);
+}
+
+fn resume_pending() -> bool {
+    RESUME_LEFT.load(core::sync::atomic::Ordering::Relaxed) != 0
 }
 
 /// Глушит в микшере все чипы разом.
@@ -169,6 +197,7 @@ fn mute_all_chips() {
     chipbox_write(0x28, 0); // HuC6280
     chipbox_write(0x39, 0); // uPD7759
     chipbox_write(0x3B, 0); // WonderSwan
+    chipbox_write(0x44, 0); // SNES SPC
 }
 
 /// Опрос кнопок по фронту с накоплением: scan() можно звать из любых
@@ -442,7 +471,7 @@ fn require_console(format: &str) -> Option<Ctl> {
 
 /// Секунды с последнего софт-сброса (аппаратный tick_count @44100)
 fn elapsed_s() -> u32 {
-    chipbox_read(0x18) / 44_100
+    position_ticks() / 44_100
 }
 
 /// VU-метр ~12 Гц: чтение рега 0x1A отдаёт и очищает пики |L|/|R|
@@ -735,7 +764,7 @@ fn pce_filter_tick() {
 /// послала последней; r — состояние кнопки R прямо сейчас. Если музыка
 /// идёт ускоренно при f0 r0, значит железо держит ff_r само, и дело не в
 /// фирмвари. Два прошлых захода правились вслепую — больше не гадаем.
-fn diag_ff(buf: &mut [u8; 16]) -> &str {
+fn diag_ff(buf: &mut [u8; 48]) -> &str {
     if !dev_mode() {
         return "";
     }
@@ -770,15 +799,15 @@ fn diag_ff(buf: &mut [u8; 16]) -> &str {
         buf[n + 2] = b'0' + (md_filter_mode() & 3) as u8;
         n += 3;
     }
-    // Время загрузки: L<чтение слота>/<распаковка> в миллисекундах.
-    // Показываем только у файлов, где оно вообще заметно.
-    let lms = LOAD_MS.load(Relaxed);
+    // O — openfile, R — чтение, D — распаковка, V — проверки staging.
+    // Значения в миллисекундах; у больших VGZ R и D измеряются раздельно,
+    // хотя чтение порциями чередуется с работой inflate.
+    let oms = OPEN_MS.load(Relaxed);
+    let rms = LOAD_MS.load(Relaxed);
     let dms = DEC_MS.load(Relaxed);
-    if lms + dms >= 100 && n + 12 <= buf.len() {
-        buf[n] = b' ';
-        buf[n + 1] = b'L';
-        n += 2;
-        let mut put = |v: u32, b: &mut [u8; 16], n: &mut usize| {
+    let vms = VALIDATE_MS.load(Relaxed);
+    if oms + rms + dms + vms >= 100 && n + 24 <= buf.len() {
+        let put = |v: u32, b: &mut [u8; 48], n: &mut usize| {
             let mut d = 1000;
             let mut go = false;
             while d > 0 {
@@ -791,10 +820,12 @@ fn diag_ff(buf: &mut [u8; 16]) -> &str {
                 d /= 10;
             }
         };
-        put(lms.min(9999), buf, &mut n);
-        buf[n] = b'/';
-        n += 1;
-        put(dms.min(9999), buf, &mut n);
+        for (label, value) in [('O', oms), ('R', rms), ('D', dms), ('V', vms)] {
+            buf[n] = b' ';
+            buf[n + 1] = label as u8;
+            n += 2;
+            put(value.min(9999), buf, &mut n);
+        }
     }
 
     // Отброшенное: d — записи второму экземпляру чипа, g — маски стерео
@@ -1048,6 +1079,22 @@ struct PlayCtx<'a> {
     idx: usize,
 }
 
+fn apply_resume(list: &mut alloc::vec::Vec<String>, idx: &mut usize) {
+    use core::sync::atomic::Ordering::Relaxed;
+    if let Some(state) = sleep::take_resume() {
+        PLAY_MODE.store(state.mode, Relaxed);
+        ui::set_mode(state.mode as u8);
+        RESUME_TARGET.store(state.ticks, Relaxed);
+        RESUME_VALID.store(true, Relaxed);
+        if let Some(found) = list.iter().position(|path| *path == state.path) {
+            *idx = found;
+        } else {
+            list.push(state.path);
+            *idx = list.len() - 1;
+        }
+    }
+}
+
 impl PlayCtx<'_> {
     fn track(&self) -> Option<(usize, usize)> {
         if self.list.len() > 1 {
@@ -1165,6 +1212,20 @@ impl CmdSink {
     }
 }
 
+/// Во время восстановления команды исполняются без ожиданий. Если цель
+/// попала внутрь паузы, в FIFO уходит только её остаток после этой точки.
+fn resume_wait(sink: &mut CmdSink, ticks: u32) {
+    use core::sync::atomic::Ordering::Relaxed;
+    let (left, wait, finished) = sleep::resume_step(RESUME_LEFT.load(Relaxed), ticks);
+    RESUME_LEFT.store(left, Relaxed);
+    if finished {
+        PLAY_BASE_TICKS.store(RESUME_TARGET.load(Relaxed), Relaxed);
+    }
+    if wait != 0 {
+        sink.push(OP_WAIT | wait);
+    }
+}
+
 /// Кнопки Pocket (cont1_key)
 const BTN_LEFT: u16 = 1 << 2;
 const BTN_RIGHT: u16 = 1 << 3;
@@ -1174,6 +1235,9 @@ const BTN_RIGHT: u16 = 1 << 3;
 /// текущего формата (для снятия паузы без потери режима).
 /// Some(_) — покинуть цикл воспроизведения трека.
 fn transport(b: &mut Buttons, mode: u32, pl: &PlayCtx) -> Option<Ctl> {
+    if let Some(ctl) = sleep::poll(pl) {
+        return Some(ctl);
+    }
     let e = b.take();
     b.sync_ff(); // перемотка: пока R удержан (уровень, не фронт)
     if e & BTN_RIGHT != 0 {
@@ -1183,10 +1247,10 @@ fn transport(b: &mut Buttons, mode: u32, pl: &PlayCtx) -> Option<Ctl> {
         return Some(Ctl::Prev);
     }
     if e & BTN_A != 0 {
-        return hold(b, mode, false);
+        return hold(b, mode, false, pl);
     }
     if e & BTN_B != 0 {
-        return hold(b, mode, true);
+        return hold(b, mode, true, pl);
     }
     if e & BTN_SEL != 0 && pl.list.len() > 1 {
         ctrl_pause(true); // тишина на время браузера
@@ -1203,8 +1267,11 @@ fn transport(b: &mut Buttons, mode: u32, pl: &PlayCtx) -> Option<Ctl> {
 /// Пауза или стоп. Крутимся здесь: на паузе FIFO не дренится, стримить
 /// нельзя. Из паузы A — продолжить, B — стоп; из стопа A/B — трек с
 /// начала; влево/вправо работают всегда.
-fn hold(b: &mut Buttons, mode: u32, mut stopped: bool) -> Option<Ctl> {
+fn hold(b: &mut Buttons, mode: u32, mut stopped: bool, pl: &PlayCtx) -> Option<Ctl> {
     loop {
+        if let Some(ctl) = sleep::poll(pl) {
+            return Some(ctl);
+        }
         if stopped {
             ctrl_reset(); // сброс: чипы и FIFO в тишину
             if !dev_mode() {
@@ -1292,7 +1359,7 @@ fn song_loop(
         } else if edge & BTN_LEFT != 0 {
             return Ctl::Prev;
         } else if edge & (BTN_A | BTN_B) != 0 {
-            match hold(&mut b, mode, edge & BTN_B != 0) {
+            match hold(&mut b, mode, edge & BTN_B != 0, pl) {
                 Some(Ctl::Restart) => {
                     start_song(song); // текущая подпесня заново
                     draw(song);
@@ -1943,9 +2010,56 @@ fn midi_play(data: &[u8], pl: &PlayCtx) -> Ctl {
     Ctl::Next
 }
 
+/// SNES SPC: nanoSPC SPC700+S-DSP, полный файл загружается в ARAM до старта.
+fn spc_play(data: &[u8], pl: &PlayCtx) -> Ctl {
+    const SPC_IMAGE_LEN: usize = 256 + 65536 + 128;
+    if core_kind() != support::CoreKind::Arcade {
+        return error_wait2("wrong core", "Open in Arcade core of PocketVGM", "SNES SPC");
+    }
+    if data.len() < SPC_IMAGE_LEN {
+        return error_wait("SPC", "file too short");
+    }
+    ui::screen("SPC", "Super Nintendo", "", "SPC700 + S-DSP", "", None, pl.track());
+    mute_all_chips();
+    ctrl_reset();
+    chipbox_write(0x42, 0);
+    for &byte in &data[..SPC_IMAGE_LEN] {
+        chipbox_write(0x43, byte as u32);
+    }
+    ctrl_mode(0x8000_0000);
+    chipbox_write(0x44, 64 << 8 | 1);
+
+    let t0 = chipbox_read(0x18);
+    let mut buttons = Buttons::new();
+    while chipbox_read(0x44) & 1 == 0 {
+        if let Some(ctl) = transport(&mut buttons, 0, pl) {
+            return ctl;
+        }
+        if chipbox_read(0x18).wrapping_sub(t0) > 44_100 * 2 {
+            return error_wait("SPC", "init timeout");
+        }
+    }
+
+    let mut shown_s = u32::MAX;
+    let mut vu_last = 0u32;
+    loop {
+        if let Some(ctl) = transport(&mut buttons, 0, pl) {
+            return ctl;
+        }
+        vu_tick(&mut vu_last);
+        let el = elapsed_s();
+        if el != shown_s {
+            shown_s = el;
+            ui::progress(el, 0, "");
+        }
+        core::hint::spin_loop();
+    }
+}
+
 /// Воспроизведение GYM (лог Genesis: YM2612+PSG, кадры 1/60 с).
 /// GYMX-заголовок 428 байт: магия, название/игра, loop-кадр, zlib-флаг.
 fn gym_play(staged: &'static [u8], pl: &PlayCtx) -> Ctl {
+    sleep::set_kind(2);
     let mut title = String::new();
     let mut sub = String::new();
     let mut loop_frame: u32 = 0;
@@ -2016,15 +2130,17 @@ fn gym_play(staged: &'static [u8], pl: &PlayCtx) -> Ctl {
     mute_all_chips();
     chipbox_write(0x15, 32u32 << 8 | 64);
     ctrl_reset();
+    prepare_resume();
 
     let mut sink = CmdSink::new();
     let mut shown_s = u32::MAX;
-    for pass in 0..2u32 {
+    let mut pass = 0u32;
+    loop {
         let mut i = if pass == 0 { 0 } else { loop_off };
         while i < body.len() {
             match body[i] {
                 0x00 => {
-                    sink.push(OP_WAIT | 735);
+                    resume_wait(&mut sink, 735);
                     i += 1;
                     match transport(&mut sink.btn, 0, pl) {
                         Some(Ctl::Redraw) => {
@@ -2058,8 +2174,9 @@ fn gym_play(staged: &'static [u8], pl: &PlayCtx) -> Ctl {
                 _ => break,
             }
         }
-        if loop_frame == 0 && pass == 0 {
-            // без луп-точки: второй проход с начала
+        pass += 1;
+        if pass >= 2 && !resume_pending() {
+            break;
         }
     }
     while chipbox_status() & 0x1FFF != 0 {
@@ -2392,9 +2509,13 @@ fn main() -> ! {
         // длительностей SID), «этот файл уже открыт» больше не верно.
         let dirty = files::take_dirty();
         let use_initial = initial_data.is_some() && path == own_path;
-        let opened = if use_initial || (path == in_slot && !dirty) {
+        let resume_open = RESUME_VALID.load(core::sync::atomic::Ordering::Relaxed);
+        if !use_initial {
+            reset_load_timing();
+        }
+        let opened = if use_initial || (path == in_slot && !dirty && !resume_open) {
             true
-        } else if files::open(&path) {
+        } else if timed_open(&path) {
             // Слот выбирает files::open: служебный, при отказе —
             // пользовательский. Пустой файл ловится ниже по размеру.
             in_slot = path.clone();
@@ -2493,6 +2614,10 @@ fn main() -> ! {
         };
 
         match ctl {
+            Ctl::Resume => {
+                initial_data = None;
+                apply_resume(&mut list, &mut idx);
+            }
             // Ручной >: всегда идём дальше; в шафле «дальше» — случайный.
             Ctl::Next => {
                 idx = if play_mode() == MODE_RND {
@@ -2517,7 +2642,8 @@ fn main() -> ! {
                             // остановились и ждём кнопку. hold() в стопе
                             // глушит чипы и рисует STOPPED.
                             let mut b = Buttons::new();
-                            match hold(&mut b, 0, true) {
+                            match hold(&mut b, 0, true, &pl) {
+                                Some(Ctl::Resume) => apply_resume(&mut list, &mut idx),
                                 Some(Ctl::Next) => idx = 0,
                                 Some(Ctl::Prev) => idx = idx.saturating_sub(1),
                                 Some(Ctl::Jump(i)) => idx = i.min(list.len() - 1),
@@ -2535,18 +2661,30 @@ fn main() -> ! {
     }
 }
 
-/// Сколько миллисекунд заняли чтение слота и распаковка последнего файла.
-///
-/// Крупные файлы грузятся заметно долго (задача 89), а из чего складывается
-/// это время — с устройства не видно: чтение идёт мостом APF, распаковка
-/// считается софткором. Обе половины теперь меряются и показываются в
-/// служебной строке как `Lчтение/распаковка`. Счётчик chipbox 0x18 идёт на
-/// 44100, отсюда и миллисекунды.
+/// Время последнего открытия: openfile, чтение, распаковка и проверки.
+/// Все значения накапливаются по попыткам и сбрасываются перед новым треком.
+static OPEN_MS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 static LOAD_MS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 static DEC_MS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static VALIDATE_MS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
 fn ticks_ms(from: u32) -> u32 {
     chipbox_read(0x18).wrapping_sub(from) / 44
+}
+
+fn reset_load_timing() {
+    use core::sync::atomic::Ordering::Relaxed;
+    OPEN_MS.store(0, Relaxed);
+    LOAD_MS.store(0, Relaxed);
+    DEC_MS.store(0, Relaxed);
+    VALIDATE_MS.store(0, Relaxed);
+}
+
+fn timed_open(path: &str) -> bool {
+    let t0 = chipbox_read(0x18);
+    let ok = files::open(path);
+    OPEN_MS.fetch_add(ticks_ms(t0), core::sync::atomic::Ordering::Relaxed);
+    ok
 }
 
 enum InitialData {
@@ -2599,11 +2737,10 @@ fn load_slot(size: u32) -> &'static [u8] {
     let size = size.min(STAGE_MAX);
     if !files::read_slot_to(files::slot(), size, STAGE_BASE) {
         println!("file read err {}", files::last_err());
-        LOAD_MS.store(ticks_ms(t0), core::sync::atomic::Ordering::Relaxed);
+        LOAD_MS.fetch_add(ticks_ms(t0), core::sync::atomic::Ordering::Relaxed);
         return &[];
     }
-    LOAD_MS.store(ticks_ms(t0), core::sync::atomic::Ordering::Relaxed);
-    DEC_MS.store(0, core::sync::atomic::Ordering::Relaxed);
+    LOAD_MS.fetch_add(ticks_ms(t0), core::sync::atomic::Ordering::Relaxed);
     unsafe { core::slice::from_raw_parts(STAGE_BASE as *const u8, size as usize) }
 }
 
@@ -2611,7 +2748,7 @@ struct HardwareLoad;
 
 impl apf_protocol::LoadBridge for HardwareLoad {
     fn open(&mut self, path: &str) -> bool {
-        files::open(path)
+        timed_open(path)
     }
 
     fn take_open_size(&mut self) -> Option<u32> {
@@ -2654,7 +2791,16 @@ fn load_validated(
     size: u32,
     reopen: bool,
 ) -> Result<&'static [u8], apf_protocol::LoadError> {
-    apf_protocol::load_validated(&mut HardwareLoad, path, size, STAGE_MAX, reopen)
+    use core::sync::atomic::Ordering::Relaxed;
+    let t0 = chipbox_read(0x18);
+    let open0 = OPEN_MS.load(Relaxed);
+    let read0 = LOAD_MS.load(Relaxed);
+    let result = apf_protocol::load_validated(&mut HardwareLoad, path, size, STAGE_MAX, reopen);
+    let open = OPEN_MS.load(Relaxed).wrapping_sub(open0);
+    let read = LOAD_MS.load(Relaxed).wrapping_sub(read0);
+    let accounted = open.saturating_add(read);
+    VALIDATE_MS.fetch_add(ticks_ms(t0).saturating_sub(accounted), Relaxed);
+    result
 }
 
 enum LargeVgzError {
@@ -2697,8 +2843,12 @@ fn large_error(error: LargeVgzError) -> (&'static str, String, String) {
 }
 
 fn load_large_vgz_once(size: u32) -> Result<alloc::vec::Vec<u8>, LargeVgzError> {
+    use core::sync::atomic::Ordering::Relaxed;
     let slot = files::slot();
-    if !files::read_slot_part(slot, size - 4, 4, STAGE_BASE) {
+    let tail_t0 = chipbox_read(0x18);
+    let tail_ok = files::read_slot_part(slot, size - 4, 4, STAGE_BASE);
+    LOAD_MS.fetch_add(ticks_ms(tail_t0), Relaxed);
+    if !tail_ok {
         return Err(LargeVgzError::Read);
     }
     let tail = unsafe { core::slice::from_raw_parts(STAGE_BASE as *const u8, 4) };
@@ -2709,10 +2859,14 @@ fn load_large_vgz_once(size: u32) -> Result<alloc::vec::Vec<u8>, LargeVgzError> 
 
     let t0 = chipbox_read(0x18);
     let mut offset = 0u32;
+    let mut read_ticks = 0u32;
     let mut read_failed = false;
     let result = decompress_gzip_stream(size as usize, unpacked as usize, |dst| {
         let n = GZIP_INPUT_CHUNK.min((size - offset) as usize);
-        if !files::read_slot_part(slot, offset, n as u32, dst.as_mut_ptr() as u32) {
+        let read_t0 = chipbox_read(0x18);
+        let ok = files::read_slot_part(slot, offset, n as u32, dst.as_mut_ptr() as u32);
+        read_ticks = read_ticks.wrapping_add(chipbox_read(0x18).wrapping_sub(read_t0));
+        if !ok {
             read_failed = true;
             println!("file read err {} at {}", files::last_err(), offset);
             return None;
@@ -2720,8 +2874,9 @@ fn load_large_vgz_once(size: u32) -> Result<alloc::vec::Vec<u8>, LargeVgzError> 
         offset += n as u32;
         Some(n)
     });
-    LOAD_MS.store(ticks_ms(t0), core::sync::atomic::Ordering::Relaxed);
-    DEC_MS.store(0, core::sync::atomic::Ordering::Relaxed);
+    let total_ticks = chipbox_read(0x18).wrapping_sub(t0);
+    LOAD_MS.fetch_add(read_ticks / 44, Relaxed);
+    DEC_MS.fetch_add(total_ticks.saturating_sub(read_ticks) / 44, Relaxed);
     if read_failed {
         Err(LargeVgzError::Read)
     } else {
@@ -2734,10 +2889,15 @@ fn load_large_vgz(
     mut size: u32,
     reopen: bool,
 ) -> Result<alloc::vec::Vec<u8>, LargeVgzError> {
+    use core::sync::atomic::Ordering::Relaxed;
+    let total_t0 = chipbox_read(0x18);
+    let open0 = OPEN_MS.load(Relaxed);
+    let read0 = LOAD_MS.load(Relaxed);
+    let decode0 = DEC_MS.load(Relaxed);
     for attempt in 1..=3u32 {
         if attempt > 1 {
             if reopen {
-                if !files::open(path) {
+                if !timed_open(path) {
                     return Err(LargeVgzError::Read);
                 }
                 size = files::take_open_size().unwrap_or_else(|| File::size(files::slot()));
@@ -2754,7 +2914,13 @@ fn load_large_vgz(
             return Err(LargeVgzError::Size(size));
         }
         match load_large_vgz_once(size) {
-            Ok(data) if Header::parse(&data).is_ok() => return Ok(data),
+            Ok(data) if Header::parse(&data).is_ok() => {
+                let accounted = OPEN_MS.load(Relaxed).wrapping_sub(open0)
+                    .saturating_add(LOAD_MS.load(Relaxed).wrapping_sub(read0))
+                    .saturating_add(DEC_MS.load(Relaxed).wrapping_sub(decode0));
+                VALIDATE_MS.fetch_add(ticks_ms(total_t0).saturating_sub(accounted), Relaxed);
+                return Ok(data);
+            }
             Ok(_) | Err(LargeVgzError::Decode) => {}
             Err(e) => return Err(e),
         }
@@ -2769,6 +2935,9 @@ fn play_large_vgm(data: &[u8], pl: &PlayCtx) -> Ctl {
 
 /// Определение формата по магии и запуск
 fn dispatch(staged: &'static [u8], pl: &PlayCtx) -> Ctl {
+    // Только reseek-форматы включают Sleep ниже. CPU-форматы не выдают
+    // перезапуск с начала за полноценный savestate.
+    sleep::set_kind(0);
     // Файл уже прочитан и проверен. До этой точки Load держит весь
     // аудиовыход аппаратно заглушенным, независимо от гейнов и старого FIFO.
     ctrl_mode(0x8000_0000);
@@ -2783,6 +2952,9 @@ fn dispatch(staged: &'static [u8], pl: &PlayCtx) -> Ctl {
             return ctl;
         }
         return gbs_play(staged, pl);
+    }
+    if staged.len() >= 4 && &staged[0..4] == b"SNES" {
+        return spc_play(staged, pl);
     }
     if staged.len() >= 4 && (&staged[0..4] == b"PSID" || &staged[0..4] == b"RSID") {
         return sid_play(staged, pl);
@@ -2800,6 +2972,7 @@ fn dispatch(staged: &'static [u8], pl: &PlayCtx) -> Ctl {
 
 /// Воспроизведение VGM/VGZ: два прохода лупа, затем следующий трек
 fn vgm_play(staged: &[u8], pl: &PlayCtx) -> Ctl {
+    sleep::set_kind(1);
     // .vgz распаковываем в кучу; большой путь передаёт уже готовый VGM.
     let decompressed;
     let data: &[u8] = if staged.len() >= 2 && staged[0..2] == vgm_core::GZIP_MAGIC {
@@ -3333,6 +3506,7 @@ fn vgm_play(staged: &[u8], pl: &PlayCtx) -> Ctl {
             | gain_of(header, if header.clocks.gb_dmg != 0 { GB_GAIN } else { 0 }, 0x13) << 8,
     );
     ctrl_reset();
+    prepare_resume();
     pce_filter_set(huc_clk != 0);
     // Game Boy в VGM: рипа с кодом нет, играет поток записей в APU.
     // Бит 8 выводит звуковую часть из сброса, не поднимая SM83. Строго
@@ -3560,7 +3734,7 @@ fn vgm_play(staged: &[u8], pl: &PlayCtx) -> Ctl {
                 let b = *dac_bank.get(offset as usize).unwrap_or(&0);
                 sink.push(OP_FM2612 | 0x2A << 8 | b as u32);
                 if ticks > 0 {
-                    sink.push(OP_WAIT | ticks as u32);
+                    resume_wait(&mut sink, ticks as u32);
                 }
             }
             Ok(Event::DataBlock { kind: 0x00, start, len }) => {
@@ -3693,7 +3867,7 @@ fn vgm_play(staged: &[u8], pl: &PlayCtx) -> Ctl {
             }
             Ok(Event::Wait { ticks }) => {
                 if ticks > 0 {
-                    sink.push(OP_WAIT | ticks as u32);
+                    resume_wait(&mut sink, ticks as u32);
                 }
                 match transport(&mut sink.btn, 0, pl) {
                     Some(Ctl::Redraw) => {
@@ -3708,7 +3882,7 @@ fn vgm_play(staged: &[u8], pl: &PlayCtx) -> Ctl {
                 let el = elapsed_s();
                 if el != shown_s {
                     shown_s = el;
-                    let mut fbuf = [0u8; 16];
+                    let mut fbuf = [0u8; 48];
                     ui::progress(el.min(total_s), total_s, diag_ff(&mut fbuf));
                 }
             }
@@ -3740,7 +3914,7 @@ fn vgm_play(staged: &[u8], pl: &PlayCtx) -> Ctl {
                     println!("В потоке нет записей в поддержанные чипы");
                     return error_wait("VGM", "no data for supported chips");
                 }
-                if loops >= 2 || header.loop_offset.is_none() {
+                if !resume_pending() && (loops >= 2 || header.loop_offset.is_none()) {
                     // Дать хвосту FIFO дозвучать. Время здесь обязано
                     // идти: короткий трек уходит в FIFO целиком за
                     // миллисекунды, и почти всё звучание проходит внутри
@@ -3756,7 +3930,7 @@ fn vgm_play(staged: &[u8], pl: &PlayCtx) -> Ctl {
                         let el = elapsed_s();
                         if el != shown_s {
                             shown_s = el;
-                            let mut fbuf = [0u8; 16];
+                            let mut fbuf = [0u8; 48];
                             ui::progress(el.min(total_s), total_s, diag_ff(&mut fbuf));
                         }
                         core::hint::spin_loop();

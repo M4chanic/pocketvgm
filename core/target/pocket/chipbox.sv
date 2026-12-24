@@ -80,9 +80,9 @@
 // --------------------------------------------------------------------------
 // Варианты битстрима (APF позволяет до 8 .rev в одном пакете ядра, выбор
 // пользователем через variants.json). Кристалл не вмещает все чипы разом:
-//   M4_SIM     — всё сразу (симуляция и селфтесты)
+//   M4_SIM     — домашние и аркадные чипы; SPC-бенч добавляет M4_HAS_SPC
 //   M4_ARCADE  — аркадный вариант: YM2151, SegaPCM, MSM6258, OKIM6295,
-//                K053260 (+ общие YM2612/SN76489/OPL3). Сюда же X68000.
+//                K053260, SPC (+ общие YM2612/SN76489/OPL3). Сюда же X68000.
 //   (по умолчанию) — домашний: MD, NES, AY, SID, Game Boy, OPL3, SCC
 // Дальше в коде гейтим по производным M4_HAS_HOME / M4_HAS_ARCADE.
 `ifdef M4_SIM
@@ -93,6 +93,7 @@
   `define M4_HAS_SID
 `elsif M4_ARCADE
   `define M4_HAS_ARCADE
+  `define M4_HAS_SPC
 `else
   `define M4_HAS_HOME
 `endif
@@ -148,6 +149,12 @@ module chipbox #(
     input wire [31:0] slot_upd_size,
     // Журнал чтений моста: {слово 1, слово 0, последний адрес, счётчик}
     input wire [111:0] ofile_dbg,
+    // Запросы Pocket Sleep: {load, save}, toggle в домене clk.
+    input wire [1:0] sleep_req_t,
+    // Обратное чтение общего буфера openfile/savestate.
+    input wire [31:0] ofile_read_data,
+    // Ответы {load_err, load_ok, save_err, save_ok}, тоже toggle.
+    output reg [3:0] sleep_result_t = 0,
     // Снимок отданного APF по словам и порядок чтений (см. obr_shadow в
     // core_top): индекс — запись 0x3C, данные — чтение 0x3C и 0x3D
     output reg [6:0] obr_idx = 0,
@@ -286,6 +293,18 @@ module chipbox #(
   reg sid_v8580 = 0;
   reg [7:0] sid_gain = 8'd64;
   reg sid_mode = 0;
+`ifdef M4_HAS_SPC
+  reg [16:0] spc_load_addr = 0;
+  reg [7:0] spc_load_data = 0;
+  reg spc_load_wr = 0;
+  reg spc_start = 0;
+  reg [7:0] spc_gain = 8'd0;
+  wire signed [15:0] spc_audio_l, spc_audio_r;
+  wire spc_audio_valid;
+  wire spc_ready;
+  wire signed [25:0] spc_l_g = ($signed(spc_audio_l) * $signed({1'b0, spc_gain})) >>> 6;
+  wire signed [25:0] spc_r_g = ($signed(spc_audio_r) * $signed({1'b0, spc_gain})) >>> 6;
+`endif
   // Пауза (контрол бит 5): замораживает cen всех чипов, тик секвенсора,
   // play-тик и регистровые клоки gb/opl. Звук уходит в тишину DC-блокерами.
   reg pause_r = 0 /* synthesis maxfan = 200 */;
@@ -537,6 +556,13 @@ module chipbox #(
       ofile_wr   <= 0;
       ofile_addr <= ofile_addr + 7'd1;
     end
+`ifdef M4_HAS_SPC
+    spc_start <= 0;
+    if (spc_load_wr) begin
+      spc_load_wr <= 0;
+      spc_load_addr <= spc_load_addr + 17'd1;
+    end
+`endif
     mem_rd <= 0;
     mem_wr <= 0;
 
@@ -860,7 +886,7 @@ module chipbox #(
       if (we) begin
         ack <= 1;
         wb_served <= 1;
-        case (addr[5:0])
+        case (addr[6:0])
           4'h0: begin
             if (!fifo_full) begin
               fifo_mem[wr_ptr[FIFO_AW-1:0]] <= data_write;
@@ -973,12 +999,28 @@ module chipbox #(
               wb_served <= 0;
             end
           end
+          7'h41: begin
+            for (int i = 0; i < 4; i++) begin
+              if (data_write[i]) sleep_result_t[i] <= ~sleep_result_t[i];
+            end
+          end
+`ifdef M4_HAS_SPC
+          7'h42: spc_load_addr <= data_write[16:0];
+          7'h43: begin
+            spc_load_data <= data_write[7:0];
+            spc_load_wr <= 1;
+          end
+          7'h44: begin
+            spc_start <= data_write[0];
+            spc_gain <= data_write[15:8];
+          end
+`endif
           default: ;
         endcase
       end else begin
         ack <= 1;
         wb_served <= 1;
-        case (addr[5:0])
+        case (addr[6:0])
           4'h1: data_read <= {fifo_full, fifo_empty, seq_busy, 16'h0, fifo_used};
           4'h2: data_read <= {dbg_apu_wr, dbg_apu_ce, cpu_ab};
           4'h0: data_read <= {11'b0, dbg_last_a, 8'b0, dbg_last_d};
@@ -1024,6 +1066,12 @@ module chipbox #(
             data_read <= {vu_r, vu_l};
             vu_take <= ~vu_take; // очистить пики после чтения
           end
+          7'h40: data_read <= ofile_read_data;
+          7'h41: data_read <= {30'b0, sleep_req_t};
+`ifdef M4_HAS_SPC
+          7'h42: data_read <= {15'b0, spc_load_addr};
+          7'h44: data_read <= {23'b0, spc_ready};
+`endif
           default: data_read <= 32'h0;
         endcase
       end
@@ -1492,6 +1540,15 @@ module chipbox #(
       .mem_data(ws_mem_data),
       .audio_l(ws_l),
       .audio_r(ws_r)
+  );
+`endif
+
+`ifdef M4_HAS_SPC
+  spcbox #(.CLK_HZ(CLK_HZ)) spcbox (
+    .clk(clk), .reset(reset | soft_reset_req), .pause(pause_r),
+    .load_wr(spc_load_wr), .load_addr(spc_load_addr), .load_data(spc_load_data),
+    .start(spc_start), .ready(spc_ready),
+    .audio_l(spc_audio_l), .audio_r(spc_audio_r), .audio_valid(spc_audio_valid)
   );
 `endif
 
@@ -2672,8 +2729,16 @@ module chipbox #(
   // дальше по подотсчёту идут усреднение, насыщение, фильтры и сведение,
   // и всё это одной цепочкой от регистров гейнов до выхода давало 20 нс
   // при периоде 17.5. Задержка в один такт (17 нс) на 48 кГц незаметна.
-  wire signed [25:0] mix_l_c = ym_l_g + ay_g + pcm_l_g + adpcm_l_g + apu_g + fds_g + pwm_l_g + rf5c_l_g + gbl_g + sid_g + opl_l_g + fm_l_g + sn_l_g + scc_g + huc_l_g + upd_g + ws_l_g + okim_g + k060_l_g;
-  wire signed [25:0] mix_r_c = ym_r_g + ay_g + pcm_r_g + adpcm_r_g + apu_g + fds_g + pwm_r_g + rf5c_r_g + gbr_g + sid_g + opl_r_g + fm_r_g + sn_r_g + scc_g + huc_r_g + upd_g + ws_r_g + okim_g + k060_r_g;
+  wire signed [25:0] mix_l_c = ym_l_g + ay_g + pcm_l_g + adpcm_l_g + apu_g + fds_g + pwm_l_g + rf5c_l_g + gbl_g + sid_g + opl_l_g + fm_l_g + sn_l_g + scc_g + huc_l_g + upd_g + ws_l_g + okim_g + k060_l_g
+`ifdef M4_HAS_SPC
+    + spc_l_g
+`endif
+    ;
+  wire signed [25:0] mix_r_c = ym_r_g + ay_g + pcm_r_g + adpcm_r_g + apu_g + fds_g + pwm_r_g + rf5c_r_g + gbr_g + sid_g + opl_r_g + fm_r_g + sn_r_g + scc_g + huc_r_g + upd_g + ws_r_g + okim_g + k060_r_g
+`ifdef M4_HAS_SPC
+    + spc_r_g
+`endif
+    ;
   reg signed [25:0] mix_l = 0, mix_r = 0;
   always @(posedge clk) begin
     mix_l <= mix_l_c;

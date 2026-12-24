@@ -214,6 +214,9 @@ fn content_plausible(path: &str, data: &[u8]) -> bool {
     if data.len() >= 5 && &data[0..5] == b"NESM\x1A" {
         return true;
     }
+    if data.len() >= 4 && &data[0..4] == b"SNES" {
+        return true;
+    }
     if &data[0..3] == b"GBS" && data[3] == 1 {
         return true;
     }
@@ -373,6 +376,7 @@ mod tests {
     }
 
     static VGM: &[u8] = b"Vgm \x08\x00\x00\x00\x00\x00\x00\x00";
+    static SPC: &[u8] = b"SNES-SPC700";
     static VGZ: &[u8] = b"\x1f\x8b\x00\x00\x04\x00\x00\x00";
     static BAD_GZIP: &[u8] = b"\x1f\x8b\x00\x00\xff\xff\xff\xff";
     static WRONG: &[u8] = b"not a music file";
@@ -440,7 +444,7 @@ mod tests {
 
     #[test]
     fn validated_read_accepts_real_formats() {
-        for (path, data) in [("a.vgm", VGM), ("a.vgz", VGZ)] {
+        for (path, data) in [("a.vgm", VGM), ("a.vgz", VGZ), ("a.spc", SPC)] {
             let mut mock = LoadMock::new(data.len() as u32);
             mock.reads.push_back(data);
             let got = load_validated(&mut mock, path, data.len() as u32, 7 * 1024 * 1024, true)

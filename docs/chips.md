@@ -38,6 +38,7 @@ in each one and which parts remain approximate.
 | MSM6258 | X68000 and Sega arcade recordings | Project-specific ADPCM RTL and PSRAM stream reader |
 | OKIM6295 | Capcom, Toaplan and other arcade boards | Jotego JT6295, PSRAM sample ROM, NMK112 bank switching |
 | K053260 | Konami arcade boards | Jotego jt053260, currently built with two channels |
+| SPC700 + S-DSP | Super Nintendo SPC files | nanoSPC/FpgaSnes RTL; project `spcbox` supplies ARAM, clocking and mixer integration |
 
 YM2612, SN76489 and OPL3 are shared with the Arcade bitstream. The larger
 home-only blocks listed above are not. Conversely, Console does not contain
@@ -61,6 +62,9 @@ mistaken for complete hardware support:
 - A second instance of the same VGM chip is rejected by the compatibility
   policy.
 - Redbook/CDDA audio is outside the VGM register-log path and is not played.
+- SPC playback is currently a local prototype based on nanoSPC/FpgaSnes;
+  the SPC700/S-DSP path passes real-file Verilator testing, but Pocket playback
+  and the final Quartus resource/timing budget still need verification.
 - Analog filters and mixer levels are calibrated digital models, not analog
   circuit simulations.
 
@@ -82,9 +86,10 @@ independently selectable cores with a shared platform and music directory.
 
 ## Measured resources
 
-Latest detailed fitter inventory: **0.2.56, Quartus 21.1, seed 23**. Later
-releases have not added another sound-chip block. ALMs are the post-fit count,
-not the higher pre-packing estimate.
+Latest detailed fitter inventory: **0.2.56, Quartus 21.1, seed 23**. These
+are the stable 0.3.0 baseline figures; the experimental SPC block requires a
+new Quartus measurement. ALMs are the post-fit count, not the higher
+pre-packing estimate.
 
 | Core | ALMs | M10K | DSP | Worst setup slack |
 |---|---:|---:|---:|---:|

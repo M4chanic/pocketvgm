@@ -321,16 +321,20 @@ module core_top (
   wire [6:0] ofile_addr;
   wire [31:0] ofile_data;
   wire ofile_wr;
-  reg [31:0] ofile_buf[0:127];
+  (* ramstyle = "M10K, no_rw_check" *) reg [31:0] ofile_buf[0:127];
   reg [31:0] ofile_q = 0;
+  reg [31:0] ofile_sys_q = 0;
   wire ofile_region = bridge_addr[31:28] == 4'h0 || bridge_addr[31:24] == 8'h81;
+  wire sleep_region = bridge_addr[31:28] == 4'h4;
 
   always @(posedge clk_sys_57_12) begin
     if (ofile_wr) ofile_buf[ofile_addr] <= ofile_data;
+    ofile_sys_q <= ofile_buf[ofile_addr];
   end
 
   always @(posedge clk_74a) begin
-    if (bridge_rd && ofile_region) ofile_q <= ofile_buf[bridge_addr[8:2]];
+    if (bridge_wr && sleep_region) ofile_buf[bridge_addr[8:2]] <= bridge_wr_data;
+    if (bridge_rd && (ofile_region || sleep_region)) ofile_q <= ofile_buf[bridge_addr[8:2]];
   end
 
   // Порядок байт — как у записи в apf_wishbone_master: у моста
@@ -401,6 +405,9 @@ module core_top (
         bridge_rd_data <= ofile_rd_data;
       end
       32'h81XX_XXXX: begin
+        bridge_rd_data <= ofile_rd_data;
+      end
+      32'h4XXX_XXXX: begin
         bridge_rd_data <= ofile_rd_data;
       end
       32'h1000_00XX: begin
@@ -488,6 +495,30 @@ module core_top (
   wire savestate_load_busy;
   wire savestate_load_ok;
   wire savestate_load_err;
+
+  wire [1:0] sleep_req_t;
+  wire [3:0] sleep_result_t;
+
+  sleep_control sleep_control (
+    .clk_74a(clk_74a),
+    .clk_sys(clk_sys_57_12),
+    .savestate_start(savestate_start),
+    .savestate_load(savestate_load),
+    .sleep_result_t(sleep_result_t),
+    .sleep_req_t(sleep_req_t),
+    .savestate_supported(savestate_supported),
+    .savestate_addr(savestate_addr),
+    .savestate_size(savestate_size),
+    .savestate_maxloadsize(savestate_maxloadsize),
+    .savestate_start_ack(savestate_start_ack),
+    .savestate_start_busy(savestate_start_busy),
+    .savestate_start_ok(savestate_start_ok),
+    .savestate_start_err(savestate_start_err),
+    .savestate_load_ack(savestate_load_ack),
+    .savestate_load_busy(savestate_load_busy),
+    .savestate_load_ok(savestate_load_ok),
+    .savestate_load_err(savestate_load_err)
+  );
 
   wire osnotify_inmenu;
 
@@ -1182,6 +1213,9 @@ module core_top (
       .slot_upd_info(slot_upd_s2[23:0]),
       .slot_upd_size(slot_upd_s2[55:24]),
       .ofile_dbg(obr_s2),
+      .sleep_req_t(sleep_req_t),
+      .ofile_read_data(ofile_sys_q),
+      .sleep_result_t(sleep_result_t),
       .obr_idx(obr_idx),
       .obr_shadow(obr_shadow_q),
       .obr_ring(obr_ring_q),

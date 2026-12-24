@@ -4,10 +4,10 @@
 
 ![PocketVGM platform artwork](docs/images/pocketvgm-openfpga-menu.png)
 
-PocketVGM plays VGM/VGZ, GYM, NSF and GBS music through hardware recreations
-of classic sound chips in the Pocket's Cyclone V FPGA. A RISC-V soft core
-provides file handling, decompression, playlists and the UI, while dedicated
-logic handles chip synthesis, sequencing, mixing and audio output.
+PocketVGM plays VGM/VGZ, GYM, NSF, GBS and SPC music through hardware
+recreations of classic sound chips in the Pocket's Cyclone V FPGA. A RISC-V
+soft core provides file handling, decompression, playlists and the UI, while
+dedicated logic handles chip synthesis, sequencing, mixing and audio output.
 
 The package installs two cores:
 
@@ -52,7 +52,13 @@ The original INIT and PLAY routines therefore drive the sound hardware directly.
 GBS works the same way: an SM83 CPU executes the Game Boy music driver and
 writes the Game Boy APU. Both the CPU and sound hardware run in the FPGA.
 
-Across all four formats, the audible signal is synthesized by FPGA logic.
+### SPC: an SPC700 music program running in FPGA
+
+An SPC file contains a snapshot of the SNES audio memory and music-driver
+state. PocketVGM restores it into ARAM, then runs the SPC700 CPU and S-DSP in
+the FPGA. This path is currently experimental.
+
+Across these formats, the audible signal is synthesized by FPGA logic.
 
 ## Installation
 
@@ -71,7 +77,7 @@ Across all four formats, the audible signal is synthesized by FPGA logic.
 |---|---|---|
 | Console → VGM & playlists | `.m3u` `.vgm` `.vgz` `.gym` | Register-log music and playlists |
 | Console → NSF & GBS | `.vgm` `.vgz` `.nsf` `.gbs` | NES/Famicom and Game Boy music, plus register logs |
-| Arcade → Load Arcade | `.vgm` `.vgz` `.m3u` | Arcade and X68000 register logs |
+| Arcade → Load Arcade | `.vgm` `.vgz` `.m3u` `.spc` | Arcade/X68000 register logs and SNES music programs |
 
 VGM/VGZ are container formats, not a promise that every logged chip is
 supported. PocketVGM checks the required chips before playback and asks for
@@ -131,6 +137,7 @@ not fit the normal staging buffer use a separate streaming decompressor.
 | Sega Super Scaler / OutRun-family arcade | `.vgm` `.vgz` | YM2151 + SegaPCM with VGM bank mapping; MSM6258 where required |
 | Capcom, Toaplan, NMK, Jaleco and other boards using OKIM6295 | `.vgm` `.vgz` | OKIM6295, including NMK112 sample-bank switching |
 | Konami boards using K053260 | `.vgm` `.vgz` | K053260, two channels in the current build |
+| Super Nintendo (SPC) | `.spc` | SPC700 + S-DSP, using the nanoSPC/FpgaSnes RTL |
 
 Support is chip-based, not a whitelist of games. A recording works when its
 required chip combination is present in the running core. Some common hardware
@@ -154,6 +161,8 @@ calibration. Current implementation details and coverage limits:
 - **uPD7759:** slave mode only; standalone master-ROM files are rejected.
 - **Multiple chip instances:** a second instance of the same VGM chip is not
   currently supported.
+- **SPC:** the initial implementation accepts uncompressed `.spc` files; `.rsn`
+  archives and SPC save-state resume are not supported.
 - **CD audio:** Redbook/CDDA tracks are not VGM chip writes and are not played.
   For example, Sonic CD Past music is included in VGM packs, while most
   Present/Future music requires separate audio tracks.
@@ -180,6 +189,11 @@ The detailed chip inventory and measured FPGA utilization are in
 | A or B after Stop | Restart the current tune |
 | R, held | Fast forward |
 | R in a browser | Cycle sequential, repeat track, repeat playlist and shuffle |
+
+For VGM/VGZ/GYM/M3U, Pocket Sleep saves the current path and playback position.
+Wake reopens the file and replays its register log up to that position; this is
+a fast reseek, not a snapshot of every internal chip register. NSF, GBS and SPC
+currently reject save-state requests instead of silently restarting the tune.
 
 Core Settings also provides stereo/narrow/mono output, Mega Drive output
 filter and FM DAC options, NES filtering and the optional PC Engine AV
@@ -220,7 +234,7 @@ only raises API rate limits.
   playback control and UI.
 - `firmware/vgm-core/` — shared VGM parser, gzip/inflate and song-length MD5.
 - `rtl/chipbox/` — project-specific sound hardware: VRC6, FDS, HuC6280,
-  RF5C164, 32X PWM, MSM6258, GBS integration and the OPLL translator.
+  RF5C164, 32X PWM, MSM6258, GBS/SPC integration and the OPLL translator.
 - `rtl/vendor/` — third-party RTL, with exact sources and local patches in
   [`VENDOR.md`](rtl/vendor/VENDOR.md).
 - `sim/` — Verilator renderers and full-path self-tests.
@@ -244,6 +258,11 @@ cargo test --manifest-path firmware/vgm-core/Cargo.toml
 rustc --edition=2021 --test \
   core/lang/rust/examples/player/src/apf_protocol.rs -o apf_protocol_test
 ./apf_protocol_test
+rustc --edition=2021 --test \
+  core/lang/rust/examples/player/src/sleep.rs -o sleep_test
+./sleep_test
+make -C sim/chipbox_tb chipbox_spc_compile CLK=57120000
+sim/chipbox_tb/chipbox_spc_compile --spc-csr-selftest
 ```
 
 Quartus 21.1 builds run in GitHub Actions using `raetro/quartus`; see
@@ -282,6 +301,8 @@ following projects. Exact revisions and local modifications are recorded in
 - [ika-musume/IKASCC](https://github.com/ika-musume/IKASCC) — Konami SCC.
 - [agg23/openfpga-wonderswan](https://github.com/agg23/openfpga-wonderswan) —
   WonderSwan sound modules, adapted from VHDL to SystemVerilog.
+- [nand2mario/nanospc](https://github.com/nand2mario/nanospc) — SPC700, S-DSP
+  and SPC parser, based on [srg320/FpgaSnes](https://github.com/srg320/FpgaSnes).
 
 Project-specific RTL implements VRC6, FDS audio, HuC6280 PSG, RF5C164,
 32X PWM, MSM6258, the GBS player environment and the OPLL-to-OPL translator.

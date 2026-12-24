@@ -20,6 +20,9 @@ OKIM     := $(wildcard ../../rtl/vendor/jt6295/*.v)
 K060     := $(wildcard ../../rtl/vendor/jt053260/*.v)
 UPD      := $(wildcard ../../rtl/vendor/jt7759/*.v)
 WS       := ../../rtl/vendor/wonderswan/wonderswan_sound.sv
+SPC      := ../../rtl/chipbox/spcbox.sv ../../rtl/vendor/spc/dsp.sv ../../rtl/vendor/spc/smp.sv ../../rtl/vendor/spc/spc_parser.sv
+SPC      += ../../rtl/vendor/spc/spc700/_spc700_package.sv ../../rtl/vendor/spc/spc700/addrgen.sv ../../rtl/vendor/spc/spc700/addsub.sv ../../rtl/vendor/spc/spc700/alu.sv
+SPC      += ../../rtl/vendor/spc/spc700/bcdadj.sv ../../rtl/vendor/spc/spc700/mcode.sv ../../rtl/vendor/spc/spc700/muldiv.sv ../../rtl/vendor/spc/spc700/spc700.sv
 CHIPBOX  := ../../core/target/pocket/chipbox.sv
 
 # Тактовая стенда. По умолчанию 8 МГц — так быстрее считается. Но чипы,
@@ -40,10 +43,17 @@ $(CLKSTAMP):
 	@rm -f .clk-*
 	@touch $@
 
-chipbox_tb: main.cpp $(CLKSTAMP) $(CHIPBOX) $(JT51_SRC) $(JT49_SRC) $(JTOUTRUN) $(NES) $(GB) $(HUC) $(SCC) $(SID) $(OPL) $(UPD) $(WS)
+chipbox_tb: Makefile main.cpp $(CLKSTAMP) $(CHIPBOX) $(JT51_SRC) $(JT49_SRC) $(JTOUTRUN) $(NES) $(GB) $(HUC) $(SCC) $(SID) $(OPL) $(UPD) $(WS)
 	verilator --cc --exe --build -O3 -Wno-fatal --top-module chipbox \
 		-GCLK_HZ=$(CLK) -DM4_SIM -DM4_CLK_HZ=$(CLK).0 -CFLAGS "-DM4_CLK_HZ=$(CLK).0" -I$(VB_HDL) \
 		$(NES) $(GB) $(SID) $(OPL) $(SCC) $(HUC) $(OKIM) $(K060) $(UPD) $(WS) $(GEN) $(CHIPBOX) $(JT51_SRC) $(JT49_SRC) $(JTOUTRUN) main.cpp -CFLAGS "-O2" -LDFLAGS "-lz" -o ../$@
+
+chipbox_spc_compile: Makefile main.cpp $(CLKSTAMP) $(CHIPBOX) $(JT51_SRC) $(JT49_SRC) $(JTOUTRUN) $(NES) $(GB) $(HUC) $(SCC) $(SID) $(OPL) $(UPD) $(WS) $(SPC)
+	verilator --cc --exe --build -O3 -Wno-fatal --top-module chipbox \
+		-GCLK_HZ=$(CLK) -DM4_SIM -DM4_ARCADE -DM4_HAS_SPC -DM4_CLK_HZ=$(CLK).0 -CFLAGS "-DM4_CLK_HZ=$(CLK).0" -I$(VB_HDL) \
+		-I../../rtl/vendor/spc -I../../rtl/vendor/spc/spc700 \
+		$(NES) $(GB) $(SID) $(OPL) $(SCC) $(HUC) $(OKIM) $(K060) $(UPD) $(WS) $(GEN) $(SPC) \
+		$(CHIPBOX) $(JT51_SRC) $(JT49_SRC) $(JTOUTRUN) main.cpp -CFLAGS "-O2" -LDFLAGS "-lz" -o ../$@
 
 # Verilator собирается с -Wno-fatal — иначе не проходит вендорный код.
 # Из-за этого предупреждения в НАШИХ файлах молча терялись: два драйвера
@@ -64,7 +74,7 @@ lint:
 	@# загейченный регистр видна только здесь. Дважды такое доезжало
 	@# до Quartus и роняло сборку через сорок минут.
 	@verilator --lint-only -Wno-fatal --top-module chipbox -DM4_ARCADE \
-		-GCLK_HZ=57120000 -I$(VB_HDL) ../../rtl/chipbox/*.sv $(UPD) $(WS) $(CHIPBOX) 2>&1 \
+		-GCLK_HZ=57120000 -I$(VB_HDL) -I../../rtl/vendor/spc -I../../rtl/vendor/spc/spc700 ../../rtl/chipbox/*.sv $(UPD) $(WS) $(SPC) $(CHIPBOX) 2>&1 \
 		| grep "Can.t find definition of variable" > $(LINT_DIR)/m4arc.txt || true
 	@if [ -s $(LINT_DIR)/m4arc.txt ]; then \
 		echo "линт: в аркадном варианте остались негейченые ссылки:"; \
