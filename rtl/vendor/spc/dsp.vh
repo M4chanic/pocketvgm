@@ -106,7 +106,7 @@ parameter FIR7 = 8'h7F;
 
 // Register access 
 // type RegsAccessTbl_t is array(0 to 31, 0 to 3) of std_logic_vector(7 downto 0);
-localparam [7:0] RA_TBL[0:31][0:3] = '{
+localparam logic [7:0] RA_TBL[0:31][0:3] = '{
 '{V0VOLR, V1PITCHL, V1ADSR1, 8'h7E},    // 0
 '{V0ENVX, V1PITCHH, V1ADSR2, 8'h7E},
 '{V0OUTX, V1VOLL,   V3SRCN,  8'h7E},
@@ -197,7 +197,7 @@ parameter [3:0] RS_IDLE = 0, RS_BRRH = 1, RS_BRR1 = 2, RS_BRR2 = 3,
                 RS_SRCNL = 4, RS_SRCNH = 5, RS_ECHORDL = 6, RS_ECHORDH = 7,
                 RS_ECHOWRL = 8, RS_ECHOWRH = 9, RS_SMP = 10;
 // type RamStepTbl_t is array(0 to 31, 0 to 3) of RamStep_t;
-localparam [3:0] RS_TBL[0:31][0:3] = '{
+localparam logic [3:0] RS_TBL[0:31][0:3] = '{
 '{RS_SRCNL,    RS_SRCNH,    RS_IDLE,  RS_SMP},
 '{RS_BRR1,     RS_BRRH,     RS_IDLE,  RS_SMP},
 '{RS_BRR2,     RS_IDLE,     RS_IDLE,  RS_SMP},
@@ -233,7 +233,7 @@ localparam [3:0] RS_TBL[0:31][0:3] = '{
 };
 
 // type BrrVoiceTbl_t is array(0 to 31) of integer range 0 to 7;
-localparam [2:0] BRR_VOICE_TBL[0:31] = '{
+localparam logic [2:0] BRR_VOICE_TBL[0:31] = '{
 3'd1, 3'd1, 3'd1, 3'd2, 3'd2, 3'd2, 3'd3, 3'd3, 
 3'd3, 3'd4, 3'd4, 3'd4, 3'd5, 3'd5, 3'd5, 3'd6, 
 3'd6, 3'd6, 3'd7, 3'd7, 3'd7, 3'd0, 3'd0, 3'd0, 
@@ -335,7 +335,7 @@ parameter [1:0]
   EM_SUSTAIN = 3;
 
 // type GaussTbl_t is array(0 to 511) of signed(11 downto 0);
-localparam signed [11:0] GTBL[0:511] = '{
+localparam logic signed [11:0] GTBL[0:511] = '{
 12'h000, 12'h000, 12'h000, 12'h000, 12'h000, 12'h000, 12'h000, 12'h000,     // 0
 12'h000, 12'h000, 12'h000, 12'h000, 12'h000, 12'h000, 12'h000, 12'h000,
 12'h001, 12'h001, 12'h001, 12'h001, 12'h001, 12'h001, 12'h001, 12'h001,
