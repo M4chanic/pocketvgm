@@ -5,7 +5,7 @@
 // - Every active DSP cycle increments SUBSTEP (0~3), then STEP (0~31)
 // - SMP is active (SMP_EN) when SUBSTEP == 3
 
-module DSP(
+(* multstyle = "dsp" *) module DSP(
     input CLK,                  // dclk: 24.75Mhz
     input RST_N,
     input ENABLE,
