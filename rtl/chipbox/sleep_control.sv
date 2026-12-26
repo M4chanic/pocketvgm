@@ -30,6 +30,7 @@ module sleep_control (
   assign savestate_load_ack = savestate_load;
 
   reg save_req_74 = 0, load_req_74 = 0;
+  reg save_start_d = 0, load_start_d = 0;
   reg save_active_74 = 0, load_active_74 = 0;
   reg save_ok_74 = 0, save_err_74 = 0, load_ok_74 = 0, load_err_74 = 0;
   reg [3:0] result_s1 = 0, result_s2 = 0, result_d = 0;
@@ -45,14 +46,16 @@ module sleep_control (
     result_s1 <= sleep_result_t;
     result_s2 <= result_s1;
     result_d <= result_s2;
+    save_start_d <= savestate_start;
+    load_start_d <= savestate_load;
 
-    if (savestate_start) begin
+    if (savestate_start && !save_start_d) begin
       save_req_74 <= ~save_req_74;
       save_active_74 <= 1;
       save_ok_74 <= 0;
       save_err_74 <= 0;
     end
-    if (savestate_load) begin
+    if (savestate_load && !load_start_d) begin
       load_req_74 <= ~load_req_74;
       load_active_74 <= 1;
       load_ok_74 <= 0;

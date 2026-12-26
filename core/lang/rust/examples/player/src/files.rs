@@ -551,9 +551,7 @@ pub fn parse_m3u(text: &[u8], base: &str) -> Vec<String> {
         }
         let s = String::from_utf8_lossy(line);
         // только известные расширения — плейлист не может ссылаться на прочее
-        let low: String = s.chars().map(|c| c.to_ascii_lowercase()).collect();
-        let known = [".vgm", ".vgz", ".gym", ".nsf", ".gbs", ".sid", ".mid"];
-        if !known.iter().any(|e| low.ends_with(e)) {
+        if !crate::apf_protocol::playable_path(&s) {
             continue;
         }
         let mut full = String::from(base);

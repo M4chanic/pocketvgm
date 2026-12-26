@@ -174,6 +174,11 @@ pub fn has_ext(path: &str, ext: &str) -> bool {
     b.len() > e.len() && b[b.len() - e.len()..].eq_ignore_ascii_case(e)
 }
 
+pub fn playable_path(path: &str) -> bool {
+    const EXTENSIONS: [&str; 8] = [".vgm", ".vgz", ".gym", ".nsf", ".gbs", ".spc", ".sid", ".mid"];
+    EXTENSIONS.iter().any(|ext| has_ext(path, ext))
+}
+
 pub fn response_len(raw: &[u8]) -> usize {
     raw.iter().position(|&b| b == 0).unwrap_or(255)
 }
@@ -182,7 +187,7 @@ fn m3u_plausible(data: &[u8]) -> bool {
     if data.iter().any(|&b| b == 0 || (b < 0x20 && b != b'\r' && b != b'\n' && b != b'\t')) {
         return false;
     }
-    const TRACK_EXTENSIONS: [&[u8]; 7] = [b".vgm", b".vgz", b".gym", b".nsf", b".gbs", b".sid", b".mid"];
+    const TRACK_EXTENSIONS: [&[u8]; 8] = [b".vgm", b".vgz", b".gym", b".nsf", b".gbs", b".spc", b".sid", b".mid"];
     data.split(|&b| b == b'\n').any(|line| {
         let line = match line {
             [b'\xEF', b'\xBB', b'\xBF', rest @ ..] => rest,
@@ -476,6 +481,16 @@ mod tests {
     }
 
     #[test]
+    fn validated_read_accepts_spc_m3u() {
+        static M3U: &[u8] = b"01 - Opening.SPC\r\n02 - Theme.spc\r\n";
+        let mut mock = LoadMock::new(M3U.len() as u32);
+        mock.reads.push_back(M3U);
+        let got = load_validated(&mut mock, "playlist.m3u", M3U.len() as u32, 7 * 1024 * 1024, false)
+            .unwrap();
+        assert_eq!(got, M3U);
+    }
+
+    #[test]
     fn validated_read_reopens_only_on_retry() {
         let mut mock = LoadMock::new(VGM.len() as u32);
         mock.reads.extend([BAD_GZIP, VGM]);
@@ -548,5 +563,8 @@ mod tests {
         assert_eq!(response_len(&[b'x'; 256]), 255);
         assert!(has_ext("Песня.VGZ", ".vgz"));
         assert!(!has_ext(".vgz", ".vgz"));
+        assert!(playable_path("01 - Opening.SPC"));
+        assert!(playable_path("02 - Theme.spc"));
+        assert!(!playable_path("notes.txt"));
     }
 }
