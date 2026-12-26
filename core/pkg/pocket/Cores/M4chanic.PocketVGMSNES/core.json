@@ -9,8 +9,8 @@
       "description": "SNES SPC700 and S-DSP chiptune player",
       "author": "M4chanic",
       "url": "https://github.com/M4chanic/pocketvgm",
-      "version": "0.3.1",
-      "date_release": "2026-12-24"
+      "version": "0.3.2",
+      "date_release": "2026-12-26"
     },
     "framework": {
       "target_product": "Analogue Pocket",
