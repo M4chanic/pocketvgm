@@ -27,7 +27,9 @@ module SMP (
     output wire [7:0] DBG_CPU_DAT,
     input wire DBG_CPU_DAT_WR,
     input wire DBG_SMP_DAT_WR,
-    output wire BRK_OUT
+    output wire BRK_OUT,
+    output wire [15:0] DBG_PC,
+    output wire DBG_STOPPED
 );
 
 reg [7:0] SPC700_D_IN; wire [7:0] SPC700_D_OUT;
@@ -119,7 +121,9 @@ SPC700 SPC700(
     .DBG_DAT_IN(DBG_DAT_IN),
     .DBG_DAT_OUT(DBG_CPU_DAT),
     .DBG_DAT_WR(DBG_CPU_DAT_WR),
-    .BRK_OUT(BRK_OUT));
+    .BRK_OUT(BRK_OUT),
+    .DBG_PC(DBG_PC),
+    .DBG_STOPPED(DBG_STOPPED));
 
 always @(posedge CLK) begin
     if(RST_N == 1'b0) begin

@@ -2050,7 +2050,18 @@ fn spc_play(data: &[u8], pl: &PlayCtx) -> Ctl {
         let el = elapsed_s();
         if el != shown_s {
             shown_s = el;
-            ui::progress(el, 0, "");
+            let diag = if dev_mode() {
+                let state = chipbox_read(0x45);
+                alloc::format!(
+                    "PC:{:04x} STP:{} A:{:08x}",
+                    state & 0xFFFF,
+                    (state >> 16) & 1,
+                    chipbox_read(0x46)
+                )
+            } else {
+                alloc::string::String::new()
+            };
+            ui::progress(el, 0, &diag);
         }
         core::hint::spin_loop();
     }
@@ -2247,6 +2258,9 @@ fn main() -> ! {
         core::sync::atomic::Ordering::Relaxed,
     );
     ui::set_mode(play_mode() as u8);
+    // После Wake фирмварь может начать с reset раньше, чем появится плейлист.
+    // Load savestate тем не менее нужно принять сразу, а не только в transport().
+    sleep::poll_boot();
 
     // Расширения разнесены по двум слотам (лимит APF — 4 на слот).
     // APF не сообщает, какой слот обновился последним: если файлы есть
@@ -2320,11 +2334,12 @@ fn main() -> ! {
     // Титул: ядро не проигрывает ничего само. Экран информационный —
     // трек здесь не предлагается и не ищется, музыка включается только
     // через Load, который перезапускает ядро с выбранным файлом.
-    if !picked_by_user {
+    if !picked_by_user && !sleep::resume_pending() {
         ui::title(concat!("v", env!("CARGO_PKG_VERSION")), core_kind());
         let mut b = Buttons::new();
         loop {
-            if b.take() & (BTN_A | BTN_SEL) != 0 {
+            sleep::poll_boot();
+            if sleep::resume_pending() || b.take() & (BTN_A | BTN_SEL) != 0 {
                 break;
             }
             for _ in 0..20_000 {
@@ -2484,9 +2499,10 @@ fn main() -> ! {
     let mut in_slot: String = found.unwrap_or_else(|| own_path.clone());
     // Выбранный через меню трек уже прочитан выше. Индекс и внешний m3u
     // читаются в отдельный буфер, поэтому staging всё ещё содержит этот трек:
-    // повторный openfile для первого воспроизведения не нужен. При выборе m3u
+    // Повторный openfile для первого воспроизведения не нужен. При выборе m3u
     // в staging сам плейлист, и первый музыкальный файл открывается как обычно.
     // Большой стартовый VGZ хранится уже распакованным в куче.
+    apply_resume(&mut list, &mut idx);
     let mut initial_data = if is_m3u { None } else { Some(initial) };
 
     loop {

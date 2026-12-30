@@ -306,6 +306,9 @@ module chipbox #(
   wire signed [15:0] spc_audio_l, spc_audio_r;
   wire spc_audio_valid;
   wire spc_ready;
+  wire [15:0] spc_debug_pc;
+  wire spc_debug_stopped;
+  wire [31:0] spc_debug_audio_count;
   wire signed [25:0] spc_l_g = ($signed(spc_audio_l) * $signed({1'b0, spc_gain})) >>> 6;
   wire signed [25:0] spc_r_g = ($signed(spc_audio_r) * $signed({1'b0, spc_gain})) >>> 6;
 `endif
@@ -1075,6 +1078,8 @@ module chipbox #(
 `ifdef M4_HAS_SPC
           7'h42: data_read <= {15'b0, spc_load_addr};
           7'h44: data_read <= {23'b0, spc_ready};
+          7'h45: data_read <= {15'b0, spc_debug_stopped, spc_debug_pc};
+          7'h46: data_read <= spc_debug_audio_count;
 `endif
           default: data_read <= 32'h0;
         endcase
@@ -1552,7 +1557,9 @@ module chipbox #(
     .clk(clk), .reset(reset | soft_reset_req), .pause(pause_r),
     .load_wr(spc_load_wr), .load_addr(spc_load_addr), .load_data(spc_load_data),
     .start(spc_start), .ready(spc_ready),
-    .audio_l(spc_audio_l), .audio_r(spc_audio_r), .audio_valid(spc_audio_valid)
+    .audio_l(spc_audio_l), .audio_r(spc_audio_r), .audio_valid(spc_audio_valid),
+    .debug_pc(spc_debug_pc), .debug_stopped(spc_debug_stopped),
+    .debug_audio_count(spc_debug_audio_count)
   );
 `endif
 

@@ -134,9 +134,58 @@ mod hardware {
         })
     }
 
-    pub fn poll(pl: &crate::PlayCtx) -> Option<crate::Ctl> {
+    fn take_request() -> u32 {
         let req = crate::chipbox_read(0x41) & 3;
-        let new = req ^ LAST_REQ.swap(req, Ordering::Relaxed);
+        req ^ LAST_REQ.swap(req, Ordering::Relaxed)
+    }
+
+    fn load_state() -> bool {
+        let mut words = [0u32; WORDS];
+        for (i, word) in words.iter_mut().enumerate() {
+            crate::chipbox_write(0x35, i as u32);
+            let _ = crate::chipbox_read(0x40);
+            *word = crate::chipbox_read(0x40);
+        }
+        match decode(&words) {
+            Ok(state) => {
+                let bytes = state.path.as_bytes();
+                unsafe {
+                    core::ptr::copy_nonoverlapping(
+                        bytes.as_ptr(),
+                        core::ptr::addr_of_mut!(PENDING_PATH) as *mut u8,
+                        bytes.len(),
+                    );
+                }
+                PENDING_TICKS.store(state.ticks, Ordering::Relaxed);
+                PENDING_MODE.store(state.mode, Ordering::Relaxed);
+                PENDING_LEN.store(bytes.len() as u32, Ordering::Relaxed);
+                PENDING_VALID.store(1, Ordering::Relaxed);
+                complete(2);
+                true
+            }
+            Err(_) => {
+                complete(3);
+                false
+            }
+        }
+    }
+
+    pub fn resume_pending() -> bool {
+        PENDING_VALID.load(Ordering::Relaxed) != 0
+    }
+
+    pub fn poll_boot() {
+        let new = take_request();
+        if new & 1 != 0 {
+            complete(1);
+        }
+        if new & 2 != 0 {
+            load_state();
+        }
+    }
+
+    pub fn poll(pl: &crate::PlayCtx) -> Option<crate::Ctl> {
+        let new = take_request();
         if new & 1 != 0 {
             if KIND.load(Ordering::Relaxed) == 0 {
                 complete(1);
@@ -164,32 +213,8 @@ mod hardware {
         if new & 2 != 0 {
             if KIND.load(Ordering::Relaxed) == 0 {
                 complete(3);
-                return None;
-            }
-            let mut words = [0u32; WORDS];
-            for (i, word) in words.iter_mut().enumerate() {
-                crate::chipbox_write(0x35, i as u32);
-                let _ = crate::chipbox_read(0x40);
-                *word = crate::chipbox_read(0x40);
-            }
-            match decode(&words) {
-                Ok(state) => {
-                    let bytes = state.path.as_bytes();
-                    unsafe {
-                        core::ptr::copy_nonoverlapping(
-                            bytes.as_ptr(),
-                            core::ptr::addr_of_mut!(PENDING_PATH) as *mut u8,
-                            bytes.len(),
-                        );
-                    }
-                    PENDING_TICKS.store(state.ticks, Ordering::Relaxed);
-                    PENDING_MODE.store(state.mode, Ordering::Relaxed);
-                    PENDING_LEN.store(bytes.len() as u32, Ordering::Relaxed);
-                    PENDING_VALID.store(1, Ordering::Relaxed);
-                    complete(2);
-                    return Some(crate::Ctl::Resume);
-                }
-                Err(_) => complete(3),
+            } else if load_state() {
+                return Some(crate::Ctl::Resume);
             }
         }
         None

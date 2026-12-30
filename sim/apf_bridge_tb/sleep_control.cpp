@@ -8,16 +8,24 @@ static void step() {
     top.clk_74a = 1; top.clk_sys = 1; top.eval();
 }
 static void steps(int n) { while (n--) step(); }
-static void save_request() {
-    // core_bridge_cmd удерживает запрос несколько тактов до возврата в IDLE.
-    top.savestate_start = 1; steps(2); top.savestate_start = 0; steps(2);
-}
-static void load_request() {
-    top.savestate_load = 1; steps(2); top.savestate_load = 0; steps(2);
-}
 static int bad = 0;
 static void check(bool ok, const char* what) {
     if (!ok) { std::fprintf(stderr, "FAIL: %s\n", what); bad++; }
+}
+static void save_request() {
+    // core_bridge_cmd держит запрос до ack; ответ обязан уже нести busy=1.
+    top.savestate_start = 1; step();
+    check(top.savestate_start_ack && top.savestate_start_busy, "save ack with busy");
+    steps(2);
+    check(!top.savestate_start_ack, "save ack is a pulse");
+    top.savestate_start = 0; step();
+}
+static void load_request() {
+    top.savestate_load = 1; step();
+    check(top.savestate_load_ack && top.savestate_load_busy, "load ack with busy");
+    steps(2);
+    check(!top.savestate_load_ack, "load ack is a pulse");
+    top.savestate_load = 0; step();
 }
 
 int main(int argc, char** argv) {
@@ -29,9 +37,6 @@ int main(int argc, char** argv) {
     check(top.savestate_size == 512 && top.savestate_maxloadsize == 512, "size");
     check(top.sleep_req_t == 0, "no initial request");
 
-    top.savestate_start = 1; top.eval();
-    check(top.savestate_start_ack, "save ack");
-    top.savestate_start = 0;
     save_request();
     check(top.sleep_req_t == 1, "held save is one toggle in sys");
     check(top.savestate_start_busy, "save busy");
@@ -49,9 +54,6 @@ int main(int argc, char** argv) {
     top.sleep_result_t = 2; steps(16);
     check(top.savestate_start_err && !top.savestate_start_busy, "save error");
 
-    top.savestate_load = 1; top.eval();
-    check(top.savestate_load_ack, "load ack");
-    top.savestate_load = 0;
     load_request();
     check(top.sleep_req_t == 3 && top.savestate_load_busy, "held load is one request");
     top.sleep_result_t = 6; steps(16);

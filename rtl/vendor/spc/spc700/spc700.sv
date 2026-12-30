@@ -14,7 +14,9 @@ module SPC700(
     input wire [7:0] DBG_DAT_IN,
     output reg [7:0] DBG_DAT_OUT,
     input wire DBG_DAT_WR,
-    output reg BRK_OUT
+    output reg BRK_OUT,
+    output wire [15:0] DBG_PC,
+    output wire DBG_STOPPED
 );
 
 reg [7:0] A; reg [7:0] X; reg [7:0] Y; reg [7:0] SP; reg [7:0] PSW; reg [7:0] T;
@@ -29,6 +31,8 @@ reg JumpTaken;
 reg IsResetInterrupt; reg IsIRQInterrupt;
 wire EN;
 reg STPExec;
+assign DBG_PC = PC;
+assign DBG_STOPPED = STPExec;
 wire IrqActive;
 wire AYLoad;
 wire [7:0] CToBit; wire [7:0] BitToC;

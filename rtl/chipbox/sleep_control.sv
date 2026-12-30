@@ -26,14 +26,16 @@ module sleep_control (
   assign savestate_addr = 32'h4000_0000;
   assign savestate_size = 32'd512;
   assign savestate_maxloadsize = 32'd512;
-  assign savestate_start_ack = savestate_start;
-  assign savestate_load_ack = savestate_load;
 
   reg save_req_74 = 0, load_req_74 = 0;
   reg save_start_d = 0, load_start_d = 0;
+  reg save_ack_74 = 0, load_ack_74 = 0;
   reg save_active_74 = 0, load_active_74 = 0;
   reg save_ok_74 = 0, save_err_74 = 0, load_ok_74 = 0, load_err_74 = 0;
   reg [3:0] result_s1 = 0, result_s2 = 0, result_d = 0;
+
+  assign savestate_start_ack = save_ack_74;
+  assign savestate_load_ack = load_ack_74;
 
   assign savestate_start_busy = save_active_74;
   assign savestate_start_ok = save_ok_74;
@@ -48,15 +50,19 @@ module sleep_control (
     result_d <= result_s2;
     save_start_d <= savestate_start;
     load_start_d <= savestate_load;
+    save_ack_74 <= 0;
+    load_ack_74 <= 0;
 
     if (savestate_start && !save_start_d) begin
       save_req_74 <= ~save_req_74;
+      save_ack_74 <= 1;
       save_active_74 <= 1;
       save_ok_74 <= 0;
       save_err_74 <= 0;
     end
     if (savestate_load && !load_start_d) begin
       load_req_74 <= ~load_req_74;
+      load_ack_74 <= 1;
       load_active_74 <= 1;
       load_ok_74 <= 0;
       load_err_74 <= 0;

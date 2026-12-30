@@ -8,12 +8,13 @@
 create_clock -period 10MHz -name altera_reserved_tck [get_ports { altera_reserved_tck }]
 
 # Регистровые клоки chipbox: GB (~4.19 МГц), OPL3 (~12.727 МГц) и
-# SPC700/S-DSP (24.75 МГц). Делители дробные (фазовые аккумуляторы), поэтому
-# не generated clock, а консервативный период с запасом. CDC в/из этих доменов
-# — тогглы и afifo по построению, поэтому домены объявлены асинхронными ниже.
+# SPC700/S-DSP (24.75 МГц). У SPC фазовый аккумулятор иногда даёт фронты
+# через два системных такта: 2 * 17.497 = 34.994 нс, а не средние 40.4 нс.
+# CDC в/из этих доменов — тогглы и afifo по построению, поэтому домены
+# объявлены асинхронными ниже.
 create_clock -period 200.000 -name gb_clk  [get_registers {*|chipbox:chipbox|gb_clk_r}]
 create_clock -period 70.000  -name opl_clk [get_registers {*|chipbox:chipbox|opl_clk_r}]
-create_clock -period 40.000  -name spc_clk [get_registers {*|chipbox:chipbox|spcbox:spcbox|spc_ce}]
+create_clock -period 34.900  -name spc_clk [get_registers {*|chipbox:chipbox|spcbox:spcbox|spc_ce}]
 
 set_clock_groups -asynchronous \
  -group { bridge_spiclk } \

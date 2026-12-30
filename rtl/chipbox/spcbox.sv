@@ -13,7 +13,10 @@ module spcbox #(
     output wire ready,
     output wire signed [15:0] audio_l,
     output wire signed [15:0] audio_r,
-    output wire audio_valid
+    output wire audio_valid,
+    output wire [15:0] debug_pc,
+    output wire debug_stopped,
+    output reg [31:0] debug_audio_count = 0
 );
   localparam [31:0] SPC_PHASE_INC = 32'((64'd24_750_000 << 32) / CLK_HZ);
   reg [31:0] spc_phase = 0;
@@ -118,7 +121,8 @@ module spcbox #(
     .CS(1'b0), .CS_N(1'b1),
     .DBG_REG(smpcpu_dbg_reg), .DBG_DAT_IN(smpcpu_dbg_din),
     .DBG_SMP_DAT(), .DBG_CPU_DAT(),
-    .DBG_CPU_DAT_WR(cpu_dbg_wr), .DBG_SMP_DAT_WR(smp_dbg_wr), .BRK_OUT()
+    .DBG_CPU_DAT_WR(cpu_dbg_wr), .DBG_SMP_DAT_WR(smp_dbg_wr), .BRK_OUT(),
+    .DBG_PC(debug_pc), .DBG_STOPPED(debug_stopped)
   );
 
   DSP dsp (
@@ -141,7 +145,11 @@ module spcbox #(
   );
 
   reg snd_rdy_d = 0;
-  always @(posedge clk) snd_rdy_d <= snd_rdy;
+  always @(posedge clk) begin
+    snd_rdy_d <= snd_rdy;
+    if (reset || start) debug_audio_count <= 0;
+    else if (snd_rdy & ~snd_rdy_d) debug_audio_count <= debug_audio_count + 1'b1;
+  end
   assign audio_l = $signed(dsp_audio_l);
   assign audio_r = $signed(dsp_audio_r);
   assign audio_valid = snd_rdy & ~snd_rdy_d;
