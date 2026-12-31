@@ -91,9 +91,11 @@ module spcbox #(
   (* ramstyle = "M10K, no_rw_check" *) reg [7:0] spc_header[0:255];
   (* ramstyle = "M10K, no_rw_check" *) reg [7:0] spc_aram[0:65535];
   (* ramstyle = "M10K, no_rw_check" *) reg [7:0] spc_dsp[0:127];
+  (* ramstyle = "logic" *) reg [7:0] spc_smp[0:15];
   reg [7:0] aram_out = 0, parser_data = 0;
   wire [15:0] load_aram_addr = load_addr[15:0] - 16'h100;
   wire parser_dsp = parser_a >= 17'h10100;
+  wire parser_smp = parser_a >= 17'h1F0 && parser_a < 17'h200;
 
   always @(posedge clk) begin
     if (load_wr && load_addr < 17'h100) spc_header[load_addr[7:0]] <= load_data;
@@ -109,8 +111,13 @@ module spcbox #(
       spc_dsp[load_addr[6:0]] <= load_data;
   end
   always @(posedge clk) begin
+    if (load_wr && load_addr >= 17'h1F0 && load_addr < 17'h200)
+      spc_smp[load_addr[3:0]] <= load_data;
+  end
+  always @(posedge clk) begin
     if (parser_rd)
-      parser_data <= parser_dsp ? spc_dsp[parser_a[6:0]] : spc_header[parser_a[7:0]];
+      parser_data <= parser_dsp ? spc_dsp[parser_a[6:0]] :
+                     parser_smp ? spc_smp[parser_a[3:0]] : spc_header[parser_a[7:0]];
   end
 
   SMP smp (
