@@ -36,6 +36,7 @@ int main(int argc, char** argv) {
     check(top.savestate_addr == 0x40000000u, "bridge address");
     check(top.savestate_size == 512 && top.savestate_maxloadsize == 512, "size");
     check(top.sleep_req_t == 0, "no initial request");
+    check(top.sleep_debug == 0, "no initial debug state");
 
     save_request();
     check(top.sleep_req_t == 1, "held save is one toggle in sys");
@@ -43,6 +44,8 @@ int main(int argc, char** argv) {
     top.sleep_result_t = 1; steps(16);
     check(!top.savestate_start_busy && top.savestate_start_ok && !top.savestate_start_err,
           "save ok");
+    check((top.sleep_debug >> 12) == 1 && (top.sleep_debug & 0x40),
+          "save count and ok remain visible");
 
     save_request();
     check(top.sleep_req_t == 0, "second save toggles back");
@@ -58,6 +61,8 @@ int main(int argc, char** argv) {
     check(top.sleep_req_t == 3 && top.savestate_load_busy, "held load is one request");
     top.sleep_result_t = 6; steps(16);
     check(top.savestate_load_ok && !top.savestate_load_busy, "load ok");
+    check(((top.sleep_debug >> 8) & 0xF) == 1 && (top.sleep_debug & 0x08),
+          "load count and ok remain visible");
 
     load_request();
     check(top.sleep_req_t == 1, "second load toggles back");

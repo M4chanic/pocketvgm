@@ -20,7 +20,8 @@ module sleep_control (
     output wire savestate_load_ack,
     output wire savestate_load_busy,
     output wire savestate_load_ok,
-    output wire savestate_load_err
+    output wire savestate_load_err,
+    output wire [15:0] sleep_debug
 );
   assign savestate_supported = 1'b1;
   assign savestate_addr = 32'h4000_0000;
@@ -32,7 +33,15 @@ module sleep_control (
   reg save_ack_74 = 0, load_ack_74 = 0;
   reg save_active_74 = 0, load_active_74 = 0;
   reg save_ok_74 = 0, save_err_74 = 0, load_ok_74 = 0, load_err_74 = 0;
+  reg [3:0] save_count_74 = 0, load_count_74 = 0;
   reg [3:0] result_s1 = 0, result_s2 = 0, result_d = 0;
+
+  assign sleep_debug = {
+    save_count_74, load_count_74,
+    save_active_74, save_ok_74, save_err_74,
+    load_active_74, load_ok_74, load_err_74,
+    save_ack_74, load_ack_74
+  };
 
   assign savestate_start_ack = save_ack_74;
   assign savestate_load_ack = load_ack_74;
@@ -55,6 +64,7 @@ module sleep_control (
 
     if (savestate_start && !save_start_d) begin
       save_req_74 <= ~save_req_74;
+      save_count_74 <= save_count_74 + 1'b1;
       save_ack_74 <= 1;
       save_active_74 <= 1;
       save_ok_74 <= 0;
@@ -62,6 +72,7 @@ module sleep_control (
     end
     if (savestate_load && !load_start_d) begin
       load_req_74 <= ~load_req_74;
+      load_count_74 <= load_count_74 + 1'b1;
       load_ack_74 <= 1;
       load_active_74 <= 1;
       load_ok_74 <= 0;

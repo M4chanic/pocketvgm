@@ -25,6 +25,26 @@
             "name": "Mono"
           }
         ]
+      },
+      {
+        "name": "Developer info",
+        "id": 2,
+        "type": "list",
+        "enabled": true,
+        "persist": true,
+        "writeonly": true,
+        "address": "0x10000108",
+        "defaultval": 0,
+        "options": [
+          {
+            "value": 0,
+            "name": "Off"
+          },
+          {
+            "value": 1,
+            "name": "On"
+          }
+        ]
       }
     ],
     "messages": []

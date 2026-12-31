@@ -498,6 +498,7 @@ module core_top (
 
   wire [1:0] sleep_req_t;
   wire [3:0] sleep_result_t;
+  wire [15:0] sleep_debug;
 
   sleep_control sleep_control (
     .clk_74a(clk_74a),
@@ -517,7 +518,8 @@ module core_top (
     .savestate_load_ack(savestate_load_ack),
     .savestate_load_busy(savestate_load_busy),
     .savestate_load_ok(savestate_load_ok),
-    .savestate_load_err(savestate_load_err)
+    .savestate_load_err(savestate_load_err),
+    .sleep_debug(sleep_debug)
   );
 
   wire osnotify_inmenu;
@@ -1214,6 +1216,7 @@ module core_top (
       .slot_upd_size(slot_upd_s2[55:24]),
       .ofile_dbg(obr_s2),
       .sleep_req_t(sleep_req_t),
+      .sleep_debug(sleep_debug),
       .ofile_read_data(ofile_sys_q),
       .sleep_result_t(sleep_result_t),
       .obr_idx(obr_idx),

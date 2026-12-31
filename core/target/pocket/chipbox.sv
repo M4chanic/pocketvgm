@@ -153,6 +153,7 @@ module chipbox #(
     input wire [111:0] ofile_dbg,
     // Запросы Pocket Sleep: {load, save}, toggle в домене clk.
     input wire [1:0] sleep_req_t,
+    input wire [15:0] sleep_debug,
     // Обратное чтение общего буфера openfile/savestate.
     input wire [31:0] ofile_read_data,
     // Ответы {load_err, load_ok, save_err, save_ok}, тоже toggle.
@@ -1074,7 +1075,7 @@ module chipbox #(
             vu_take <= ~vu_take; // очистить пики после чтения
           end
           7'h40: data_read <= ofile_read_data;
-          7'h41: data_read <= {30'b0, sleep_req_t};
+          7'h41: data_read <= {sleep_debug, 10'b0, sleep_result_t, sleep_req_t};
 `ifdef M4_HAS_SPC
           7'h42: data_read <= {15'b0, spc_load_addr};
           7'h44: data_read <= {23'b0, spc_ready};

@@ -783,6 +783,17 @@ fn diag_ff(buf: &mut [u8; 48]) -> &str {
     // Если цифра меняется при переключении — значит значение доезжает и
     // виновата запись в регистр; если стоит на месте — не доезжает.
     let mut n = 5;
+    let sleep_debug = (chipbox_read(0x41) >> 16) & 0xFFFF;
+    if sleep_debug != 0 && n + 7 <= buf.len() {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        buf[n] = b' ';
+        buf[n + 1] = b'S';
+        buf[n + 2] = b'L';
+        for (i, shift) in [12, 8, 4, 0].into_iter().enumerate() {
+            buf[n + 3 + i] = HEX[((sleep_debug >> shift) & 0xF) as usize];
+        }
+        n += 7;
+    }
     let underflow = ui::underflow_count().min(9999);
     if underflow != 0 {
         buf[n] = b' ';

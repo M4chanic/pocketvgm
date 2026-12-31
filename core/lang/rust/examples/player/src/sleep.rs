@@ -176,9 +176,9 @@ mod hardware {
 
     pub fn poll_boot() {
         let new = take_request();
-        if new & 1 != 0 {
-            complete(1);
-        }
+        // Бит Save может остаться от уже завершённого запроса перед Sleep.
+        // На холодном старте LAST_REQ равен нулю, поэтому этот старый бит
+        // нельзя считать новым Save и отвечать на него save_err.
         if new & 2 != 0 {
             load_state();
         }
