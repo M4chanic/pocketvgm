@@ -92,21 +92,22 @@ independently selectable cores with a shared platform and music directory.
 
 ## Measured resources
 
-Latest detailed fitter inventory: **0.3.2, Quartus 21.1, seed 23**. SNES is
+Latest detailed fitter inventory: **0.3.3, Quartus 21.1, seed 23**. SNES is
 a separate bitstream. ALMs are the post-fit count, not the higher pre-packing
 estimate.
 
 | Core | ALMs | M10K | DSP | Worst setup slack |
 |---|---:|---:|---:|---:|
-| Console | **16,939 / 18,480 (92%)** | **235 / 308 (76%)** | **64 / 66 (97%)** | **−0.661 ns** |
-| Arcade | **13,127 / 18,480 (71%)** | **182 / 308 (59%)** | **43 / 66 (65%)** | **−0.977 ns** |
-| SNES | **18,237 / 18,480 (99%)** | **225 / 308 (73%)** | **37 / 66 (56%)** | **−0.479 ns** |
+| Console | **16,877 / 18,480 (91%)** | **235 / 308 (76%)** | **64 / 66 (97%)** | **−0.663 ns** |
+| Arcade | **13,107 / 18,480 (71%)** | **182 / 308 (59%)** | **43 / 66 (65%)** | **−0.396 ns** |
+| SNES | **18,190 / 18,480 (98%)** | **225 / 308 (73%)** | **37 / 66 (56%)** | **−0.135 ns** |
 
-The Console has approximately 1,541 ALMs and 73 M10K blocks unallocated by the
+The Console has approximately 1,603 ALMs and 73 M10K blocks unallocated by the
 fitter. DSP is its tightest resource by percentage. Negative reported slack is
-a remaining engineering limitation. The separately constrained SPC clock has
-+3.484 ns setup slack in the SNES build. Console/Arcade have prior Pocket
-coverage; the new SNES bitstream passes simulation but still needs Pocket testing.
+a remaining engineering limitation. The SPC clock is constrained to its actual
+34.9 ns minimum interval: its setup slack is +0.056 ns in the slow 85°C model
+and −0.073 ns in the slow 0°C model. Console/Arcade have prior Pocket coverage;
+the SNES bitstream passes simulation but still needs Pocket testing.
 
 ### Major Console consumers
 
