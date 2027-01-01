@@ -421,15 +421,17 @@ pub fn title(version: &str, core: crate::support::CoreKind) {
     text(12, 190, "Choose a tune to play.", FG, 1);
     text(12, 212, "A / Select: resume last track", DIM, 1);
     text(12, 228, "Left/right: previous / next", DIM, 1);
-    if core == CoreKind::Console && crate::dev_mode() {
+    if core == CoreKind::Console {
         let v = crate::chipbox_read(0x41);
-        let diag = alloc::format!(
-            "SL:{:04x} q:{:x} r:{:x}",
-            (v >> 16) & 0xFFFF,
-            v & 3,
-            (v >> 2) & 0xF
-        );
-        text(12, 200, &diag, DIM, 1);
+        if crate::dev_mode() || v >> 16 != 0 {
+            let diag = alloc::format!(
+                "SL:{:04x} q:{:x} r:{:x}",
+                (v >> 16) & 0xFFFF,
+                v & 3,
+                (v >> 2) & 0xF
+            );
+            text(12, 200, &diag, DIM, 1);
+        }
     }
     present();
 }

@@ -2021,6 +2021,17 @@ fn midi_play(data: &[u8], pl: &PlayCtx) -> Ctl {
     Ctl::Next
 }
 
+/// Текстовое поле ID666: 32 байта, NUL/пробелы в конце, не-ASCII заменяем.
+fn spc_field(data: &[u8], offset: usize) -> String {
+    let raw = &data[offset..offset + 32];
+    let len = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
+    let s: String = raw[..len]
+        .iter()
+        .map(|&b| if (0x20..=0x7E).contains(&b) { b as char } else { '?' })
+        .collect();
+    s.trim().into()
+}
+
 /// SNES SPC: nanoSPC SPC700+S-DSP, полный файл загружается в ARAM до старта.
 fn spc_play(data: &[u8], pl: &PlayCtx) -> Ctl {
     const SPC_IMAGE_LEN: usize = 256 + 65536 + 128;
@@ -2030,7 +2041,27 @@ fn spc_play(data: &[u8], pl: &PlayCtx) -> Ctl {
     if data.len() < SPC_IMAGE_LEN {
         return error_wait("SPC", "file too short");
     }
-    ui::screen("SPC", "Super Nintendo", "", "SPC700 + S-DSP", "", None, pl.track());
+    let mut title = spc_field(data, 0x2E);
+    if title.is_empty() {
+        title = String::from(basename(&pl.list[pl.idx]));
+    }
+    let mut sub = spc_field(data, 0x4E);
+    let artist = spc_field(data, 0xB1);
+    if !artist.is_empty() {
+        if !sub.is_empty() {
+            sub.push_str(" - ");
+        }
+        sub.push_str(&artist);
+    }
+    ui::screen(
+        "SPC",
+        &title,
+        &sub,
+        "Super Nintendo",
+        "SPC700 + S-DSP",
+        None,
+        pl.track(),
+    );
     mute_all_chips();
     ctrl_reset();
     chipbox_write(0x42, 0);

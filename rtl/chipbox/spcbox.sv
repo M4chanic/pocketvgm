@@ -35,37 +35,52 @@ module spcbox #(
     end
   end
 
+  reg start_req_t = 0;
+  always @(posedge clk) begin
+    if (reset) start_req_t <= 0;
+    else if (start) start_req_t <= ~start_req_t;
+  end
+
+  reg start_req_s1 = 0, start_req_s2 = 0, start_req_d = 0;
   reg parser_start = 0;
-  reg [3:0] start_hold = 0;
+  reg [1:0] start_hold = 0;
   reg [5:0] reset_hold = 0;
   reg spc_reset = 1;
   reg playing = 0;
   wire parser_done;
 
-  always @(posedge clk) begin
+  // Reset и parser обслуживаются в домене своих потребителей. Системный
+  // импульс start сохраняется toggle-сигналом, поэтому не теряется между клоками.
+  always @(posedge spc_clk or posedge reset) begin
     if (reset) begin
+      start_req_s1 <= 0;
+      start_req_s2 <= 0;
+      start_req_d <= 0;
       parser_start <= 0;
       start_hold <= 0;
       reset_hold <= 0;
       spc_reset <= 1;
       playing <= 0;
     end else begin
-      if (start) begin
+      start_req_s1 <= start_req_t;
+      start_req_s2 <= start_req_s1;
+      start_req_d <= start_req_s2;
+      parser_start <= start_hold != 0;
+      if (start_req_s2 != start_req_d) begin
         start_hold <= 0;
         reset_hold <= 32;
         spc_reset <= 1;
         playing <= 0;
-      end else if (!pause) begin
+      end else begin
         spc_reset <= reset_hold != 0;
         if (reset_hold != 0) begin
           reset_hold <= reset_hold - 1'b1;
-          if (reset_hold == 1) start_hold <= 8;
+          if (reset_hold == 1) start_hold <= 2;
         end else if (start_hold != 0) begin
           start_hold <= start_hold - 1'b1;
         end
-        if (parser_done) playing <= 1;
+        if (parser_done && reset_hold == 0 && start_hold == 0 && !spc_reset) playing <= 1;
       end
-      parser_start <= start_hold != 0;
     end
   end
   assign ready = playing;
@@ -144,7 +159,7 @@ module spcbox #(
   );
 
   spc_parser parser (
-    .clk(spc_clk), .resetn(~reset), .start(parser_start), .done(parser_done),
+    .clk(spc_clk), .resetn(~reset & ~spc_reset), .start(parser_start), .done(parser_done),
     .parser_rd(parser_rd), .parser_a(parser_a), .aram_dout(parser_data),
     .cpu_dbg_wr(cpu_dbg_wr), .smp_dbg_wr(smp_dbg_wr),
     .smpcpu_dbg_reg(smpcpu_dbg_reg), .smpcpu_dbg_din(smpcpu_dbg_din),
